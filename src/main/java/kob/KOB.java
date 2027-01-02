@@ -119,7 +119,7 @@ public class KOB {
               (no command)                 import ready games, update the ranking and dashboard
               --as-of YYYY-MM-DD           dashboard as of a date; leaves the spreadsheet alone
               --compare                    accuracy against Sheet8; leaves the spreadsheet alone
-              --clear-cache                wipe Computed Scores
+              --clear-cache                wipe Computed Scores; imported Sheet8 scores still apply
               --migrate-sheet8 [--apply]   preview, or import, the Sheet8 scores""";
 
     public static void main(String[] args) {
@@ -187,7 +187,9 @@ public class KOB {
             }
         }
 
-        Map<Long, Map<String, Double>> cachedScores = scoreCacheDao != null ? scoreCacheDao.load() : Collections.emptyMap();
+        Map<Long, Map<String, Double>> importedScores = scoreCacheDao != null ? scoreCacheDao.loadImported() : Map.of();
+        Map<Long, Map<String, Double>> cachedScores = scoreCacheDao != null
+                ? withPriority(importedScores, scoreCacheDao.load()) : Map.of();
         if (asOfDate != null && !cachedScores.isEmpty()) {
             // Drop cache entries for games that fall outside the as-of window
             Set<Long> validGameIds = allGames.stream().map(Game::getId).collect(Collectors.toSet());
@@ -199,7 +201,7 @@ public class KOB {
         Map<Long, Map<String, Double>> computedScores = new LinkedHashMap<>();
         java.time.LocalDate referenceDate = asOfDate != null ? asOfDate
                 : java.time.LocalDate.now(java.time.ZoneId.of("America/Edmonton"));
-        List<Player> finalRanking = computeScoreEvolution(allGames, resultsByGame, cachedScores, computedScores, referenceDate);
+        List<Player> finalRanking = computeScoreEvolution(allGames, resultsByGame, cachedScores, importedScores, computedScores, referenceDate);
         if (scoreCacheDao != null && asOfDate == null) scoreCacheDao.save(computedScores);
 
         java.time.LocalDate cutoff = referenceDate.minusYears(1);
@@ -229,7 +231,7 @@ public class KOB {
 
         try {
             new dao.HtmlWriter(siteBaseUrl, previewImage).write(htmlOutputPath, ranking, stats.global, stats.players, shownGames, shownResults, computedScores,
-                    LastGameEffect.compute(resultsByGame, config), referenceDate);
+                    LastGameEffect.compute(resultsByGame, config), importedScores.keySet(), referenceDate);
             log.info("HTML dashboard written to {}", htmlOutputPath);
         } catch (IOException e) {
             // Fail the run, or the workflow would publish a stale or partial page
@@ -245,6 +247,15 @@ public class KOB {
             if (results != null && !results.isEmpty()) byGame.put(game, results);
         }
         return byGame;
+    }
+
+    /** Merges two sets of scores; where both have a value, {@code winner}'s is kept. */
+    static Map<Long, Map<String, Double>> withPriority(Map<Long, Map<String, Double>> winner,
+                                                       Map<Long, Map<String, Double>> other) {
+        Map<Long, Map<String, Double>> merged = new LinkedHashMap<>();
+        other.forEach((game, scores) -> merged.put(game, new HashMap<>(scores)));
+        winner.forEach((game, scores) -> merged.computeIfAbsent(game, k -> new HashMap<>()).putAll(scores));
+        return merged;
     }
 
     /** Just the games with enough players to affect scores, in the same order. */
@@ -492,7 +503,7 @@ public class KOB {
         Map<Game, List<Result>> resultsByGame = countedOnly(loadResults(games));
         List<Game> allGames = new ArrayList<>(resultsByGame.keySet());
         Map<Long, Map<String, Double>> computed = new LinkedHashMap<>();
-        computeScoreEvolution(allGames, resultsByGame, Collections.emptyMap(), computed, java.time.LocalDate.now());
+        computeScoreEvolution(allGames, resultsByGame, Map.of(), Map.of(), computed, java.time.LocalDate.now());
 
         // Only compare games present in Sheet8
         List<Long> compareGames = expected.keySet().stream()
@@ -544,7 +555,7 @@ public class KOB {
             return;
         }
         scoreCacheDao.save(Collections.emptyMap());
-        System.out.println("Score cache cleared. Run normally to recompute all scores from scratch.");
+        System.out.println("Score cache cleared. Run normally to recompute them; imported Sheet8 scores still apply.");
     }
 
     /**
@@ -574,9 +585,7 @@ public class KOB {
         Map<Long, Map<String, Double>> existing = scoreCacheDao.load();
 
         // Merge: existing first, then Sheet8 overwrites (Sheet8 is authoritative)
-        Map<Long, Map<String, Double>> merged = new LinkedHashMap<>();
-        existing.forEach((g, s) -> merged.put(g, new HashMap<>(s)));
-        sheet8.forEach((g, s) -> merged.computeIfAbsent(g, k -> new HashMap<>()).putAll(s));
+        Map<Long, Map<String, Double>> merged = withPriority(sheet8, existing);
 
         printMigrationReport(sheet8, existing);
 
@@ -713,8 +722,8 @@ public class KOB {
      * returns the final ranked player list. O(N) instead of O(N²).
      */
     private List<Player> computeScoreEvolution(List<Game> allGames, Map<Game, List<Result>> resultsByGame,
-            Map<Long, Map<String, Double>> cachedScores, Map<Long, Map<String, Double>> computedScores,
-            java.time.LocalDate referenceDate) {
+            Map<Long, Map<String, Double>> cachedScores, Map<Long, Map<String, Double>> importedScores,
+            Map<Long, Map<String, Double>> computedScores, java.time.LocalDate referenceDate) {
         List<Player> allPlayers = playerDao.getAllPlayers();
         for (Player player : allPlayers) {
             player.setHasResults(false);
@@ -751,12 +760,7 @@ public class KOB {
                     updateMasterScore(game, game.getDate(), player, playerResultHistory.getOrDefault(player, Collections.emptyList()));
                 }
 
-                // Store post-game master score on each result for the dashboard (before cache override)
-                for (Result result : results) {
-                    result.setPlayerMasterScoreAfterGame(result.getPlayer().getMasterScore());
-                }
-
-                // Apply cached scores if available (preserves manual overrides)
+                // Apply imported and cached scores if available (preserves manual overrides)
                 Map<String, Double> gameCache = cachedScores.get(game.getId());
                 if (gameCache != null) {
                     for (Player player : allPlayers) {
@@ -766,6 +770,11 @@ public class KOB {
                             player.setHasResults(true);
                         }
                     }
+                }
+
+                // Store post-game master score on each result for the dashboard
+                for (Result result : results) {
+                    result.setPlayerMasterScoreAfterGame(result.getPlayer().getMasterScore());
                 }
 
                 // Snapshot scores after this game for persistence
@@ -801,6 +810,9 @@ public class KOB {
         for (Player player : allPlayers) {
             updateMasterScore(lastGame, referenceDate, player,
                     playerResultHistory.getOrDefault(player, Collections.emptyList()));
+            // Only for --as-of a date in the imported period: the imported score stands
+            Double official = importedScores.getOrDefault(lastGame.getId(), Map.of()).get(player.getName());
+            if (official != null && player.isHasResults()) player.setMasterScore(BigDecimal.valueOf(official));
         }
 
         return allPlayers.stream()

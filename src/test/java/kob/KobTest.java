@@ -46,4 +46,14 @@ class KobTest {
         assertNull(KOB.parseCommand(List.of("--comapre")));
         assertNull(KOB.parseCommand(List.of("--migrate-sheet8", "--aply")));
     }
+
+    @Test
+    @DisplayName("imported scores win over saved ones, which fill the gaps")
+    void importedScoresWin() {
+        Map<Long, Map<String, Double>> imported = Map.of(300L, Map.of("A", 61.0));
+        Map<Long, Map<String, Double>> saved = Map.of(300L, Map.of("A", 40.0, "B", 45.0), 446L, Map.of("A", 50.0));
+        assertEquals(Map.of(300L, Map.of("A", 61.0, "B", 45.0), 446L, Map.of("A", 50.0)),
+                KOB.withPriority(imported, saved));
+        assertEquals(imported, KOB.withPriority(imported, Map.of()), "still there after clearing the cache");
+    }
 }
