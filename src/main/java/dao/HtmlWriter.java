@@ -76,7 +76,7 @@ public class HtmlWriter {
         sb.append("<!DOCTYPE html><html lang=\"en\"><head>\n");
         sb.append("<meta charset=\"UTF-8\">\n");
         sb.append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n");
-        sb.append("<title>KOB Dashboard</title>\n");
+        sb.append("<title>King of the Beach - Calgary</title>\n");
         // Full names are on this page: keep it reachable by link, not by search
         sb.append("<meta name=\"robots\" content=\"noindex\">\n");
         sb.append(socialTags(ranking, lastGame));
@@ -85,7 +85,7 @@ public class HtmlWriter {
 
         sb.append("<header>");
         sb.append("<div class=\"header-inner\">");
-        sb.append("<span class=\"logo\">&#127183; KOB</span>");
+        sb.append("<span class=\"logo\">&#127183; King of the Beach - Calgary</span>");
         sb.append("<span class=\"ts\"><b>").append(lastGame).append("</b><br>Page updated ").append(ts).append("</span>");
         sb.append("</div>");
         sb.append("<nav class=\"tabs\">");
@@ -130,7 +130,7 @@ public class HtmlWriter {
 
         StringBuilder sb = new StringBuilder();
         sb.append("<meta name=\"description\" content=\"").append(esc(summary)).append("\">\n");
-        sb.append("<meta property=\"og:title\" content=\"KOB Calgary \u2014 Rankings\">\n");
+        sb.append("<meta property=\"og:title\" content=\"King of the Beach - Calgary\">\n");
         sb.append("<meta property=\"og:description\" content=\"").append(esc(summary)).append("\">\n");
         sb.append("<meta property=\"og:type\" content=\"website\">\n");
         sb.append("<meta property=\"og:site_name\" content=\"King of the Beach Calgary\">\n");
@@ -147,7 +147,7 @@ public class HtmlWriter {
         } else {
             sb.append("<meta name=\"twitter:card\" content=\"summary\">\n");
         }
-        sb.append("<meta name=\"twitter:title\" content=\"KOB Calgary \u2014 Rankings\">\n");
+        sb.append("<meta name=\"twitter:title\" content=\"King of the Beach - Calgary\">\n");
         sb.append("<meta name=\"twitter:description\" content=\"").append(esc(summary)).append("\">\n");
         return sb.toString();
     }
@@ -181,7 +181,7 @@ public class HtmlWriter {
         if (ranking.size() >= 3) {
             sb.append("<div class=\"podium\">\n");
             podiumCard(sb, ranking, 1, "silver", "2nd", "&#129352;");
-            podiumCard(sb, ranking, 0, "gold",   "1st", "&#127942;");
+            podiumCard(sb, ranking, 0, "gold",   "1st", "&#128081;");
             podiumCard(sb, ranking, 2, "bronze", "3rd", "&#129353;");
             sb.append("</div>\n");
         }
@@ -1059,7 +1059,7 @@ public class HtmlWriter {
             ".row-meta{display:none}" +
             // Phones: most visits come from a link in a chat
             "@media(max-width:600px){" +
-            "main{padding:14px 12px}.header-inner{padding:10px 12px}" +
+            "main{padding:14px 12px}.header-inner{padding:10px 12px 4px;flex-direction:column;align-items:flex-start;gap:2px}.ts{text-align:left}" +
             ".tabs{padding:0 4px;gap:0}.tab{flex:1;padding:8px 2px;font-size:.85em}" +
             ".podium{gap:8px;padding:0;margin-bottom:16px}" +
             ".podium-card{flex:1;min-width:0;padding:10px 6px}.gold{padding-bottom:22px}.silver{padding-bottom:14px}" +
