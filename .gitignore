@@ -1,3 +1,16 @@
-target/*
-tokens/*
+# Build output
+target/
+dependency-reduced-pom.xml
+
+# Secrets: never commit
+tokens/
 src/main/resources/credentials.json
+
+# Generated on every run and published from the workflow
+dashboard.html
+computed-scores-backup-*.csv
+
+# Local machine and IDE files
+.DS_Store
+.idea/
+*.iml
