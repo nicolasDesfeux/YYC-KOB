@@ -241,13 +241,15 @@ The workbook holds several sheets:
 
 **`Computed Scores`** — the score cache: `Game ID | Player | Score`, one row per
 player per game. Written after every run. Editing a value here overrides the
-computed score for that game, and the override survives future runs — useful for
+computed score for that game (unless `Sheet8` has one), and the override survives future runs — useful for
 correcting a historical result without rewriting the source data.
 
 **`Ranking`**, **`Statistics`**, **`MasterScores`** — generated output.
 
-**`Sheet8`** — legacy reference scores from the original spreadsheet system,
-retained so `--compare` can validate the engine against it.
+**`Sheet8`** — the official scores for games 295 to 445, from the original
+spreadsheet. Every run reads them, and they win over both the formula and
+`Computed Scores`. Keep this sheet: a run stops if it finds no scores there.
+`--compare` also uses it to measure the engine against.
 
 ---
 
@@ -301,7 +303,7 @@ java -jar target/kob-1.0-SNAPSHOT.jar [command] [--debug-player "Name"]
 | *(none)*            | Import staged games, recompute rankings, write the dashboard         |
 | `--as-of YYYY-MM-DD`| Rebuild the standings as they were on a given date                   |
 | `--compare`         | Score the full history from scratch and report accuracy vs `Sheet8`  |
-| `--clear-cache`     | Wipe `Computed Scores` so the next run recomputes from scratch       |
+| `--clear-cache`     | Wipe `Computed Scores` so the next run recomputes; `Sheet8` scores still apply |
 | `--migrate-sheet8`  | Preview importing `Sheet8` scores into `Computed Scores` (read-only) |
 | `--migrate-sheet8 --apply` | Back up `Computed Scores` to a local CSV, import, verify     |
 | `--debug-player "Name"` | Print that player's bucket-by-bucket breakdown; combines with any command |
@@ -481,7 +483,7 @@ its name — see Known quirks below.
 forward pass, so cached values win over freshly computed ones. After changing
 the scoring rules, run `--clear-cache` — otherwise the old numbers persist and
 the dashboard will appear not to have picked up the change. The same goes for
-correcting or backfilling an old game. Clearing also drops manual overrides.
+correcting or backfilling an old game. Clearing also drops manual overrides, but not the imported `Sheet8` scores.
 
 **A tiny field collapses the score floor to zero.** When a game has fewer
 players than `scoring.quartile.divisor`, the quartile sample is empty and both

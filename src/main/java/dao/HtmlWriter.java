@@ -56,16 +56,18 @@ public class HtmlWriter {
                       GlobalStats global, List<PlayerStats> playerStats,
                       List<Game> allGames, Map<Game, List<Result>> resultsByGame,
                       Map<Long, Map<String, Double>> computedScores,
-                      Map<String, LastGameEffect.Move> lastMoves, LocalDate referenceDate) throws IOException {
+                      Map<String, LastGameEffect.Move> lastMoves, Set<Long> importedGames,
+                      LocalDate referenceDate) throws IOException {
         Files.writeString(Path.of(outputPath),
                 buildHtml(ranking, global, playerStats, allGames, resultsByGame, computedScores,
-                        lastMoves, referenceDate));
+                        lastMoves, importedGames, referenceDate));
     }
 
     private String buildHtml(List<Player> ranking, GlobalStats global, List<PlayerStats> playerStats,
                               List<Game> allGames, Map<Game, List<Result>> resultsByGame,
                               Map<Long, Map<String, Double>> computedScores,
-                              Map<String, LastGameEffect.Move> lastMoves, LocalDate referenceDate) {
+                              Map<String, LastGameEffect.Move> lastMoves, Set<Long> importedGames,
+                      LocalDate referenceDate) {
         String ts = LocalDateTime.now(ZoneId.of("America/Edmonton"))
                 .format(DateTimeFormatter.ofPattern("MMM d, yyyy 'at' HH:mm", Locale.ENGLISH));
         // How current the standings are depends on the last game, not on when the page was built
@@ -99,7 +101,7 @@ public class HtmlWriter {
         sb.append("<main>\n");
         sb.append(rankingTab(ranking, playerStats, resultsByGame, computedScores, lastMoves, scoredGameLabel(allGames, resultsByGame)));
         sb.append(statisticsTab(global, playerStats));
-        sb.append(gamesTab(allGames, resultsByGame, referenceDate));
+        sb.append(gamesTab(allGames, resultsByGame, importedGames, referenceDate));
         sb.append(evolutionTab(playerStats));
         sb.append("</main>\n");
 
@@ -469,7 +471,7 @@ public class HtmlWriter {
     // -------------------------------------------------------------------------
 
     private String gamesTab(List<Game> allGames, Map<Game, List<Result>> resultsByGame,
-                            LocalDate referenceDate) {
+                            Set<Long> importedGames, LocalDate referenceDate) {
         StringBuilder sb = new StringBuilder();
         sb.append("<div id=\"tab-games\" class=\"tab-content\" style=\"display:none\">\n");
         sb.append("<section class=\"section\">\n");
@@ -541,6 +543,8 @@ public class HtmlWriter {
                 sb.append("<span class=\"scoring-yes\">&#10003; counted (").append(bucket).append(")</span>");
             else
                 sb.append("<span class=\"scoring-no\">&#10007; not counted (").append(notCountedReason).append(")</span>");
+            if (importedGames.contains(game.getId()))
+                sb.append("<span class=\"scoring-imported\" title=\"Player scores after this game come from the original spreadsheet\">imported scores</span>");
             sb.append("</div>");
             sb.append("<div class=\"game-winners\">&#127942; ").append(winnersStr.isEmpty() ? "—" : winnersStr).append("</div>");
             sb.append("<span class=\"game-chevron\">&#9660;</span>");
@@ -1022,6 +1026,8 @@ public class HtmlWriter {
             "border:1px solid #86efac;border-radius:4px;padding:2px 7px}" +
             ".scoring-no{font-size:.75em;font-weight:700;color:#9a3412;background:#fee2e2;" +
             "border:1px solid #fca5a5;border-radius:4px;padding:2px 7px}" +
+            ".scoring-imported{font-size:.75em;font-weight:700;color:var(--navy);background:var(--light);" +
+            "border:1px solid #b6c8e6;border-radius:4px;padding:2px 7px;white-space:nowrap}" +
             ".badge-name{font-weight:700}" +
             ".badge-pos{font-size:.78em;opacity:.7}" +
             ".badge-move{font-size:.75em;opacity:.85}" +

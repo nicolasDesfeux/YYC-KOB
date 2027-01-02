@@ -57,6 +57,17 @@ public class GSheetScoreCacheDao implements ScoreCacheDao {
     }
 
     /**
+     * The Sheet8 scores. Finding none stops the run: carrying on without them
+     * would publish, and save, a different ranking.
+     */
+    @Override
+    public Map<Long, Map<String, Double>> loadImported() {
+        Map<Long, Map<String, Double>> imported = loadFromSheet8();
+        if (imported.isEmpty()) throw new IllegalStateException("No imported scores found in Sheet8");
+        return imported;
+    }
+
+    /**
      * Reads Sheet8 (player-per-row, game-per-column format) and returns scores
      * filtered per-player: leading entries equal to 50.0 are discarded until the
      * score first deviates from the initial value.
