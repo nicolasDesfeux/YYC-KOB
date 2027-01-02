@@ -197,7 +197,8 @@ public class KOB {
                             (a, b) -> a, LinkedHashMap::new));
         }
         Map<Long, Map<String, Double>> computedScores = new LinkedHashMap<>();
-        java.time.LocalDate referenceDate = asOfDate != null ? asOfDate : java.time.LocalDate.now();
+        java.time.LocalDate referenceDate = asOfDate != null ? asOfDate
+                : java.time.LocalDate.now(java.time.ZoneId.of("America/Edmonton"));
         List<Player> finalRanking = computeScoreEvolution(allGames, resultsByGame, cachedScores, computedScores, referenceDate);
         if (scoreCacheDao != null && asOfDate == null) scoreCacheDao.save(computedScores);
 
@@ -227,7 +228,8 @@ public class KOB {
         if (live) rankingWriter.writeStatistics(stats.global, stats.players);
 
         try {
-            new dao.HtmlWriter(siteBaseUrl, previewImage).write(htmlOutputPath, ranking, stats.global, stats.players, shownGames, shownResults, computedScores);
+            new dao.HtmlWriter(siteBaseUrl, previewImage).write(htmlOutputPath, ranking, stats.global, stats.players, shownGames, shownResults, computedScores,
+                    LastGameEffect.compute(resultsByGame, config), referenceDate);
             log.info("HTML dashboard written to {}", htmlOutputPath);
         } catch (IOException e) {
             // Fail the run, or the workflow would publish a stale or partial page

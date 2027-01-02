@@ -323,16 +323,18 @@ pre- and post-game master scores, the score range, and the quartile averages.
 Generated as a single self-contained `dashboard.html`:
 
 - **Ranking** — podium plus a sortable, searchable table of current standings.
-  Each row carries position change since the previous game (▲/▼), the score
-  delta, a sparkline of the last ten games, games played, home tier, and the
-  date last played. Rows are banded in fours to mirror how courts are formed,
+  Each row carries the places gained or lost (▲/▼) and the score change from the
+  last game alone; results expiring between games do not affect them. Also a
+  sparkline of the last ten games, games played, home tier, and the date last
+  played. Rows are banded in fours to mirror how courts are formed,
   and players on an identical score share a rank.
 - **Statistics** — global leaders (most wins, most games, per-tier records) and
   a per-player breakdown.
 - **Games** — full history. Each game expands to show tier groupings, winners,
   tier movement, and per-player score deltas. Each is labelled with whether it
   counted and which bucket it currently falls in (recent / mid avg / old avg).
-- **Evolution** — an animated bar chart race of the top 10 over time, plus
+- **Evolution** — an animated bar chart race of the top 10 over time, ending on
+  the current ranking, plus
   per-player score and rank charts.
 
 ---
@@ -408,7 +410,7 @@ later run refreshes what it points at.
 
 Set `site.base.url` in `config.properties` to that address. The page then carries
 OpenGraph tags, so pasting the link into Messenger renders a preview card naming
-the current leader and the update time instead of a bare URL. The summary is
+the current leader and the last game instead of a bare URL. The summary is
 rebuilt on every run, so a re-shared link reflects the current standings.
 
 Two caveats worth knowing:
@@ -433,6 +435,7 @@ src/main/java/
 ├── kob/
 │   ├── KOB.java                  Entry point, forward pass over history, CLI
 │   ├── ScoringEngine.java        The scoring maths as pure functions
+│   ├── LastGameEffect.java       What the last game did to the ranking
 │   ├── KobConfig.java            Tunable parameters loaded from properties
 │   └── StatisticsComputer.java   Global and per-player statistics
 ├── dto/

@@ -43,8 +43,8 @@ won = (finishingPosition − 1) % 4 == 0   →   positions 1, 5, 9, 13, …
 | **Moved Down** | Times the finishing tier was worse (higher number) than the starting tier |
 | **Move Down %** | Moved down / games played |
 | **Top Tier** | The tier in which the player has most frequently finished |
-| **Best Teammate** | Player most often in the same starting tier when the player won or moved up |
-| **Worst Teammate** | Player most often in the same starting tier when the player moved down |
+| **Best Teammate** | Among players who shared a starting tier at least 10 times, the one with whom the player most often (as a share of those games) won or moved up |
+| **Worst Teammate** | Same rule, for games where the player moved down. Never the same person as Best Teammate |
 
 ---
 

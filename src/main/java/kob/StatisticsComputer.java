@@ -23,6 +23,9 @@ import java.util.stream.Collectors;
  */
 public class StatisticsComputer {
 
+    /** Games two players must have started in the same tier before they can be best/worst teammates. */
+    static final int MIN_SHARED_GAMES = 10;
+
     private final List<Game> allGames;
     private final Map<Game, List<Result>> resultsByGame;
 
@@ -51,6 +54,7 @@ public class StatisticsComputer {
         Map<Player, Integer> stays         = new HashMap<>();
         Map<Player, Map<Player, Integer>> goodTeammates = new HashMap<>(); // player -> teammate -> count
         Map<Player, Map<Player, Integer>> badTeammates  = new HashMap<>();
+        Map<Player, Map<Player, Integer>> sharedGames   = new HashMap<>();
         Map<Player, Integer> firstGameIndex = new HashMap<>();
 
         int maxTier = 1;
@@ -107,6 +111,7 @@ public class StatisticsComputer {
                 boolean badGame  = delta > 0;
                 for (Player mate : tierGroups.getOrDefault(startingTier, Collections.emptyList())) {
                     if (mate.equals(player)) continue;
+                    sharedGames.computeIfAbsent(player, k -> new HashMap<>()).merge(mate, 1, Integer::sum);
                     if (goodGame) goodTeammates.computeIfAbsent(player, k -> new HashMap<>()).merge(mate, 1, Integer::sum);
                     if (badGame)  badTeammates.computeIfAbsent(player, k -> new HashMap<>()).merge(mate, 1, Integer::sum);
                 }
@@ -125,6 +130,10 @@ public class StatisticsComputer {
                     .entrySet().stream().max(Map.Entry.comparingByValue())
                     .map(Map.Entry::getKey).orElse(1);
 
+            Map<Player, Integer> shared = sharedGames.getOrDefault(player, Collections.emptyMap());
+            Player best  = highestRate(goodTeammates.get(player), shared, null);
+            Player worst = highestRate(badTeammates.get(player), shared, best);
+
             Map<Integer, Integer> gamesTierMap = gamesByTier.getOrDefault(player, Collections.emptyMap());
             playerStatsList.add(new PlayerStats(
                     player, played, rate,
@@ -134,8 +143,8 @@ public class StatisticsComputer {
                     movesUp.getOrDefault(player, 0),
                     movesDown.getOrDefault(player, 0),
                     mostPlayedTier,
-                    argmax(goodTeammates.get(player)),
-                    argmax(badTeammates.get(player))
+                    best,
+                    worst
             ));
         }
         playerStatsList.sort((a, b) -> b.gamesPlayed - a.gamesPlayed);
@@ -202,6 +211,21 @@ public class StatisticsComputer {
             if (c > 0) out.put(e.getKey(), c);
         }
         return out;
+    }
+
+    /**
+     * The teammate with the highest share of good (or bad) games out of those
+     * shared, among teammates with enough shared games to judge. A plain count
+     * would only find whoever the player meets most often.
+     */
+    private static Player highestRate(Map<Player, Integer> counts, Map<Player, Integer> shared, Player exclude) {
+        if (counts == null) return null;
+        return counts.keySet().stream()
+                .filter(mate -> shared.get(mate) >= MIN_SHARED_GAMES && !mate.equals(exclude))
+                .max(Comparator.<Player>comparingDouble(mate -> (double) counts.get(mate) / shared.get(mate))
+                        .thenComparing(shared::get)
+                        .thenComparing(Player::getName))
+                .orElse(null);
     }
 
     /** Returns the key with the highest value, or null if the map is null/empty. */
