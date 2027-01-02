@@ -153,7 +153,7 @@ public class GSheetScoreCacheDao implements ScoreCacheDao {
                                             Math.round(playerEntry.getValue() * 100.0) / 100.0)));
                 });
 
-        connector.writeRange(RANGE, rows);
+        connector.replaceRows(RANGE, rows);
         log.info("Saved score cache: {} games, {} total entries",
                 scores.size(), scores.values().stream().mapToInt(Map::size).sum());
     }

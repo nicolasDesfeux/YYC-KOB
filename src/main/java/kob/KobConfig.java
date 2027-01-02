@@ -14,7 +14,7 @@ public final class KobConfig {
 
     /** Master score every player starts at, and returns to when they age out. */
     public final int initialScore;
-    /** Attendance gate: games with fewer participants are ignored entirely. */
+    /** Attendance gate: games with fewer participants are shown but never scored. */
     public final int minimumNbPlayers;
     /** Padding above/below the field so the top and bottom players can still move. */
     public final int scoreRangeMargin;
@@ -40,7 +40,12 @@ public final class KobConfig {
 
     /** The values the engine used before any of this was configurable. */
     public static KobConfig defaults() {
-        return new KobConfig(50, 8, 10, 8, 4, true);
+        return new KobConfig(50, 9, 10, 8, 4, true);
+    }
+
+    /** Whether a game with this many participants affects scores and statistics. */
+    public boolean countsForScoring(int numPlayers) {
+        return numPlayers >= minimumNbPlayers;
     }
 
     /**

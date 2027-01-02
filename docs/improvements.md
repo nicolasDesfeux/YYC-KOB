@@ -42,21 +42,10 @@ now match on `Player.normaliseName` (trim, lower-case, collapse internal
 whitespace), the lookup is indexed, and duplicate columns warn. The game importer
 shares the same normaliser so import and scoring agree on identity.
 
-### No validation on sheet input — Partial
-The importer now skips duplicate game IDs, warns on unmatched players and on
-duplicate player columns, and ignores blank header columns. What is still missing
-is a **pre-run validation pass** that reports every problem in the sheet at once,
-before anything is written — currently issues surface one at a time in the log
-during a run that is already mutating the spreadsheet.
-
-Worth including: out-of-range finish positions, positions duplicated within a
-game, gaps in the finish sequence, and rows whose date is missing or unparseable.
-
-### Tied results are entered manually — Open
-A tie is recorded by hand as a fractional position (two players tied for first
-are both `1.5`). The arithmetic handles this correctly and is covered by tests,
-but nothing validates that the fractions are consistent — e.g. that exactly two
-players share `1.5` and that nobody is left on a plain `2`.
+### Validation of staged games — Done
+`GameInputParser` checks a whole game before anything is written, including gaps
+and ties, and the outcome appears in the sheet's Status row. Rows typed straight
+into `Game Results` are not checked beyond needing an ID and a date.
 
 ### Missing dates are silent — Done
 Worse than filed, as it turned out. The date parse in `GameDaoGSheet` was
@@ -156,16 +145,8 @@ still leaves the filtering to the reader.
 
 ## Known quirks
 
-Both are documented in the README and pinned by tests; neither has been changed,
-because both alter scoring behaviour and that is a decision rather than a cleanup.
-
-### The attendance gate is off by one
-`scoring.minimum.players` defaults to 8, but `GameDaoGSheet` and `ResultDaoGSheet`
-test `count > minimumNbPlayers`, so a game needs **9 or more** players to load at
-all. `HtmlWriter` separately tests `>=`. Since games of 8 never load, that branch
-is unreachable and the effective threshold everywhere is 9. Reconciling these to a
-single comparison would change which games count, so it needs a deliberate call on
-what the threshold should actually be.
+Documented in the README and pinned by a test, not changed, because it alters
+scoring behaviour and that is a decision rather than a cleanup.
 
 ### A tiny field collapses the score floor to zero
 When a field is smaller than `scoring.quartile.divisor` the quartile sample is

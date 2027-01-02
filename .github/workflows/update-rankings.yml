@@ -2,7 +2,7 @@ name: Update KOB Rankings
 
 on:
   schedule:
-    # Twice daily: 8am and 10pm MST (UTC-6 in winter, UTC-7 in summer)
+    # Twice daily: 8am and 10pm in summer (UTC-6), 7am and 9pm in winter (UTC-7)
     - cron: '0 14 * * *'
     - cron: '0 4 * * *'
   workflow_dispatch: # allow manual runs from the Actions tab

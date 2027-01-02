@@ -114,53 +114,70 @@ public class KOB {
         }
     }
 
+    private static final String USAGE = """
+            Usage: java -jar kob.jar [command] [--debug-player "Name"]
+              (no command)                 import ready games, update the ranking and dashboard
+              --as-of YYYY-MM-DD           dashboard as of a date; leaves the spreadsheet alone
+              --compare                    accuracy against Sheet8; leaves the spreadsheet alone
+              --clear-cache                wipe Computed Scores
+              --migrate-sheet8 [--apply]   preview, or import, the Sheet8 scores""";
+
     public static void main(String[] args) {
-        KOB kob = getInstance();
         // --debug-player "Name" may appear anywhere; strip it before dispatching
         List<String> argList = new ArrayList<>(Arrays.asList(args));
+        String debugPlayer = null;
         int dp = argList.indexOf("--debug-player");
         if (dp >= 0 && dp + 1 < argList.size()) {
-            kob.debugPlayer = argList.get(dp + 1);
+            debugPlayer = argList.get(dp + 1);
             argList.subList(dp, dp + 2).clear();
         }
-        args = argList.toArray(new String[0]);
 
-        if (args.length > 0 && args[0].equals("--clear-cache")) {
-            kob.clearScoreCache();
-        } else if (args.length > 0 && args[0].equals("--migrate-sheet8")) {
-            // Deliberately skips the game-input import: a preview must write nothing
-            kob.migrateSheet8ToComputedScores(argList.contains("--apply"));
-        } else if (args.length > 1 && args[0].equals("--as-of")) {
-            kob.addGameFromInput();
-            kob.persistRanking(java.time.LocalDate.parse(args[1]));
-        } else if (args.length > 0 && args[0].equals("--compare")) {
-            kob.addGameFromInput();
-            kob.compareWithExpected();
-        } else {
+        // Validate before touching anything: a typo must not become a live run
+        java.util.function.Consumer<KOB> command = parseCommand(argList);
+        if (command == null) {
+            System.err.println("Unrecognised arguments: " + String.join(" ", args) + "\n" + USAGE);
+            System.exit(2);
+        }
+        KOB kob = getInstance();
+        kob.debugPlayer = debugPlayer;
+        command.accept(kob);
+    }
+
+    /** The action for these arguments, or null if they are not valid. */
+    static java.util.function.Consumer<KOB> parseCommand(List<String> args) {
+        if (args.isEmpty()) return kob -> {
             kob.addGameFromInput();
             kob.persistRanking(null);
+        };
+        if (args.equals(List.of("--clear-cache")))    return KOB::clearScoreCache;
+        if (args.equals(List.of("--compare")))        return KOB::compareWithExpected;
+        if (args.equals(List.of("--migrate-sheet8"))) return kob -> kob.migrateSheet8ToComputedScores(false);
+        if (args.equals(List.of("--migrate-sheet8", "--apply")))
+            return kob -> kob.migrateSheet8ToComputedScores(true);
+        if (args.size() == 2 && args.get(0).equals("--as-of")) {
+            try {
+                java.time.LocalDate date = java.time.LocalDate.parse(args.get(1));
+                return kob -> kob.persistRanking(date);
+            } catch (java.time.format.DateTimeParseException e) {
+                return null;
+            }
         }
+        return null;
     }
 
     void persistRanking(java.time.LocalDate asOfDate) {
-        List<Game> allGames = gameDao.getAllGames();
-        allGames.sort(Comparator.comparing(Game::getId));
+        List<Game> shownGames = new ArrayList<>(gameDao.getAllGames());
+        shownGames.sort(Comparator.comparing(Game::getId));
         if (asOfDate != null) {
-            allGames = allGames.stream()
-                    .filter(g -> !g.getDate().isAfter(asOfDate))
-                    .collect(Collectors.toList());
-            log.info("As-of mode: computing ranking as of {} ({} games)", asOfDate, allGames.size());
+            shownGames.removeIf(g -> g.getDate().isAfter(asOfDate));
+            log.info("As-of mode: computing ranking as of {} ({} games)", asOfDate, shownGames.size());
         }
 
-        if (allGames.isEmpty()) return;
-        final List<Game> games = allGames;
-
-        // Pre-load all results once — O(N) fetches instead of O(N²)
-        Map<Game, List<Result>> resultsByGame = new LinkedHashMap<>();
-        for (Game game : allGames) {
-            List<Result> results = resultDao.getAllResultsFromGame(game);
-            if (results != null) resultsByGame.put(game, results);
-        }
+        // Every game is shown; only those with enough players affect scores and statistics
+        Map<Game, List<Result>> shownResults = loadResults(shownGames);
+        Map<Game, List<Result>> resultsByGame = countedOnly(shownResults);
+        List<Game> allGames = new ArrayList<>(resultsByGame.keySet());
+        if (allGames.isEmpty()) throw new IllegalStateException("No games to rank");
 
         // Build per-player result index for the activity filter
         Map<Player, List<Result>> resultsByPlayer = new HashMap<>();
@@ -193,26 +210,46 @@ public class KOB {
                 })
                 .collect(Collectors.toList());
 
-        rankingWriter.writeRanking(ranking, masterScoresEvolution);
+        // A historical query must not replace the live ranking in the spreadsheet
+        boolean live = asOfDate == null;
+        if (live) rankingWriter.writeRanking(ranking, masterScoresEvolution);
         printLastGamesDebug(allGames, resultsByGame, referenceDate);
         if (debugPlayer != null) {
             finalRanking.stream()
                     .filter(p -> p.getName().equalsIgnoreCase(debugPlayer))
                     .findFirst()
                     .ifPresentOrElse(
-                            p -> printTopPlayerBucketDebug(p, games, resultsByGame, referenceDate),
+                            p -> printTopPlayerBucketDebug(p, allGames, resultsByGame, referenceDate),
                             () -> log.warn("--debug-player: no ranked player named '{}'", debugPlayer));
         }
 
         ComputedStats stats = new StatisticsComputer(allGames, resultsByGame).compute();
-        rankingWriter.writeStatistics(stats.global, stats.players);
+        if (live) rankingWriter.writeStatistics(stats.global, stats.players);
 
         try {
-            new dao.HtmlWriter(siteBaseUrl, previewImage).write(htmlOutputPath, ranking, stats.global, stats.players, allGames, resultsByGame, computedScores);
+            new dao.HtmlWriter(siteBaseUrl, previewImage).write(htmlOutputPath, ranking, stats.global, stats.players, shownGames, shownResults, computedScores);
             log.info("HTML dashboard written to {}", htmlOutputPath);
         } catch (IOException e) {
-            log.error("Failed to write HTML dashboard", e);
+            // Fail the run, or the workflow would publish a stale or partial page
+            throw new java.io.UncheckedIOException("Failed to write HTML dashboard", e);
         }
+    }
+
+    /** Results per game, in the order given; games without any are left out. */
+    private Map<Game, List<Result>> loadResults(List<Game> games) {
+        Map<Game, List<Result>> byGame = new LinkedHashMap<>();
+        for (Game game : games) {
+            List<Result> results = resultDao.getAllResultsFromGame(game);
+            if (results != null && !results.isEmpty()) byGame.put(game, results);
+        }
+        return byGame;
+    }
+
+    /** Just the games with enough players to affect scores, in the same order. */
+    static Map<Game, List<Result>> countedOnly(Map<Game, List<Result>> resultsByGame) {
+        Map<Game, List<Result>> counted = new LinkedHashMap<>(resultsByGame);
+        counted.values().removeIf(results -> !config.countsForScoring(results.size()));
+        return counted;
     }
 
     private void printLastGamesDebug(List<Game> allGames, Map<Game, List<Result>> resultsByGame,
@@ -448,13 +485,10 @@ public class KOB {
             return;
         }
 
-        List<Game> allGames = gameDao.getAllGames();
-        allGames.sort(Comparator.comparing(Game::getId));
-        Map<Game, List<Result>> resultsByGame = new LinkedHashMap<>();
-        for (Game game : allGames) {
-            List<Result> results = resultDao.getAllResultsFromGame(game);
-            if (results != null) resultsByGame.put(game, results);
-        }
+        List<Game> games = new ArrayList<>(gameDao.getAllGames());
+        games.sort(Comparator.comparing(Game::getId));
+        Map<Game, List<Result>> resultsByGame = countedOnly(loadResults(games));
+        List<Game> allGames = new ArrayList<>(resultsByGame.keySet());
         Map<Long, Map<String, Double>> computed = new LinkedHashMap<>();
         computeScoreEvolution(allGames, resultsByGame, Collections.emptyMap(), computed, java.time.LocalDate.now());
 
@@ -670,133 +704,6 @@ public class KOB {
 
     private void initialize() {
         // Check if initialization is required.
-    }
-
-    public void printMasterScoresAtGame(long gameId) {
-        List<Game> allGames = gameDao.getAllGames().stream()
-                .sorted(Comparator.comparing(Game::getId))
-                .collect(Collectors.toList());
-
-        if (allGames.isEmpty()) {
-            System.out.println("No games found.");
-            return;
-        }
-
-        // Pre-load all results
-        Map<Game, List<Result>> resultsByGame = new LinkedHashMap<>();
-        for (Game game : allGames) {
-            List<Result> results = resultDao.getAllResultsFromGame(game);
-            if (results != null) resultsByGame.put(game, results);
-        }
-
-        // Full forward pass to get current master scores
-        List<Player> allPlayers = playerDao.getAllPlayers();
-        for (Player player : allPlayers) {
-            player.setHasResults(false);
-            player.setMasterScore(BigDecimal.valueOf(config.initialScore));
-        }
-
-        // Look up the target game first so we know when to snapshot
-        Game targetGame = allGames.stream().filter(g -> g.getId() == gameId).findFirst().orElse(null);
-        if (targetGame == null) {
-            System.out.println("Game ID " + gameId + " not found.");
-            return;
-        }
-
-        Map<Player, List<Result>> playerResultHistory = new HashMap<>();
-        Map<Player, BigDecimal> snapshotAfterGame = new HashMap<>();
-        Map<Player, Boolean> snapshotHasResults = new HashMap<>();
-
-        for (Game game : allGames) {
-            List<Result> results = resultsByGame.getOrDefault(game, Collections.emptyList());
-            if (results.isEmpty()) continue;
-
-            List<Player> gamePlayers = results.stream()
-                    .map(Result::getPlayer)
-                    .sorted(Comparator.comparing(Player::getMasterScore).reversed())
-                    .collect(Collectors.toList());
-
-            int sizeForMargin = results.size() / config.quartileDivisor;
-            OptionalDouble avg = gamePlayers.subList(0, sizeForMargin).stream()
-                    .mapToDouble(p -> p.getMasterScore().doubleValue()).average();
-            double averageTop = avg.isPresent() ? avg.getAsDouble() + config.scoreRangeMargin : 0;
-            if (averageTop < gamePlayers.get(0).getMasterScore().doubleValue())
-                averageTop = gamePlayers.get(0).getMasterScore().doubleValue();
-            avg = gamePlayers.subList(gamePlayers.size() - sizeForMargin, gamePlayers.size()).stream()
-                    .mapToDouble(p -> p.getMasterScore().doubleValue()).average();
-            double averageBottom = avg.isPresent() ? avg.getAsDouble() - config.scoreRangeMargin : 0;
-            if (averageBottom > gamePlayers.get(gamePlayers.size() - 1).getMasterScore().doubleValue())
-                averageBottom = gamePlayers.get(gamePlayers.size() - 1).getMasterScore().doubleValue();
-            game.setHighestPoint(averageTop);
-            game.setLowestPoint(averageBottom);
-
-            for (Result result : results) {
-                double score = game.getHighestPoint() - ((result.getResult() - 1)
-                        * (game.getHighestPoint() - game.getLowestPoint()) / (results.size() - 1));
-                result.setScore(score);
-                result.setDebutGame(!result.getPlayer().isHasResults());
-                result.setPlayerMasterScoreBeforeGame(result.getPlayer().getMasterScore());
-                playerResultHistory.computeIfAbsent(result.getPlayer(), k -> new ArrayList<>()).add(result);
-            }
-
-            for (Player player : allPlayers) {
-                updateMasterScore(game, game.getDate(), player, playerResultHistory.getOrDefault(player, Collections.emptyList()));
-            }
-
-            if (game.getId() == gameId) {
-                for (Player player : allPlayers) {
-                    snapshotAfterGame.put(player, player.getMasterScore());
-                    snapshotHasResults.put(player, player.isHasResults());
-                }
-            }
-        }
-
-        Game lastGame = allGames.get(allGames.size() - 1);
-        boolean withinYear = targetGame.getDate().isAfter(lastGame.getDate().minusYears(1));
-        long ageInGames = lastGame.getId() - gameId;
-        String bucket;
-        if (!withinYear)                               bucket = "not used (>1 year old)";
-        else if (ageInGames <= config.recentWindowSize)     bucket = "recent (counted individually)";
-        else if (ageInGames < config.recentWindowSize * 2) bucket = "mid average";
-        else                                           bucket = "old average";
-
-        Map<Player, Result> gameResultMap = new HashMap<>();
-        for (Result r : resultsByGame.getOrDefault(targetGame, Collections.emptyList()))
-            gameResultMap.put(r.getPlayer(), r);
-
-        int numPlayers = resultsByGame.getOrDefault(targetGame, Collections.emptyList()).size();
-        double increment = numPlayers > 1
-                ? (targetGame.getHighestPoint() - targetGame.getLowestPoint()) / (numPlayers - 1) : 0;
-
-        System.out.println("Game ID " + gameId + " (" + targetGame.getDate() + ")  |  "
-                + "Last game: " + lastGame.getId() + " (" + lastGame.getDate() + ")  |  "
-                + "Contribution: " + bucket);
-        List<String> participantNames = resultsByGame.getOrDefault(targetGame, Collections.emptyList()).stream()
-                .sorted(Comparator.comparingDouble(Result::getResult))
-                .map(r -> r.getPlayer().getName() + " (" + DF.format(r.getResult()) + ")")
-                .collect(Collectors.toList());
-        System.out.println("Max: " + DF.format(targetGame.getHighestPoint())
-                + "  Min: " + DF.format(targetGame.getLowestPoint())
-                + "  Increment: " + DF.format(increment)
-                + "  Players: " + numPlayers);
-        System.out.println("Participants: " + String.join(", ", participantNames));
-        System.out.printf("%-3s %-25s %10s %14s %14s %16s%n", "#", "Player", "Position", "Pre-game Score", "Game Score", "Post-game Master");
-        System.out.println("-".repeat(87));
-
-        List<Player> ranked = allPlayers.stream()
-                .filter(p -> Boolean.TRUE.equals(snapshotHasResults.get(p)))
-                .sorted(Comparator.comparing(p -> snapshotAfterGame.getOrDefault(p, BigDecimal.ZERO).negate()))
-                .collect(Collectors.toList());
-        for (int i = 0; i < ranked.size(); i++) {
-            Player p = ranked.get(i);
-            Result r = gameResultMap.get(p);
-            String position      = r != null ? DF.format(r.getResult()) : "-";
-            String preGameScore  = r != null && r.getPlayerMasterScoreBeforeGame() != null ? DF.format(r.getPlayerMasterScoreBeforeGame()) : "-";
-            String gameScore     = r != null ? (withinYear ? DF.format(r.getScore()) : "not used") : "-";
-            String postScore     = DF.format(snapshotAfterGame.getOrDefault(p, BigDecimal.valueOf(config.initialScore)));
-            System.out.printf("%-3d %-25s %10s %14s %14s %16s%n",
-                    i + 1, p.getName(), position, preGameScore, gameScore, postScore);
-        }
     }
 
     /**

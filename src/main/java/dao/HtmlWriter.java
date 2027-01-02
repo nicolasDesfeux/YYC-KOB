@@ -8,8 +8,9 @@ import dto.Result;
 import kob.KOB;
 
 import java.io.IOException;
-import java.io.PrintWriter;
 import java.math.RoundingMode;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -51,9 +52,8 @@ public class HtmlWriter {
                       GlobalStats global, List<PlayerStats> playerStats,
                       List<Game> allGames, Map<Game, List<Result>> resultsByGame,
                       Map<Long, Map<String, Double>> computedScores) throws IOException {
-        try (PrintWriter out = new PrintWriter(outputPath, "UTF-8")) {
-            out.print(buildHtml(ranking, global, playerStats, allGames, resultsByGame, computedScores));
-        }
+        Files.writeString(Path.of(outputPath),
+                buildHtml(ranking, global, playerStats, allGames, resultsByGame, computedScores));
     }
 
     private String buildHtml(List<Player> ranking, GlobalStats global, List<PlayerStats> playerStats,
@@ -67,6 +67,8 @@ public class HtmlWriter {
         sb.append("<meta charset=\"UTF-8\">\n");
         sb.append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n");
         sb.append("<title>KOB Dashboard</title>\n");
+        // Full names are on this page: keep it reachable by link, not by search
+        sb.append("<meta name=\"robots\" content=\"noindex\">\n");
         sb.append(socialTags(ranking, ts));
         sb.append(css());
         sb.append("</head><body>\n");
@@ -475,8 +477,10 @@ public class HtmlWriter {
                 .sorted(Comparator.comparing(Game::getId).reversed())
                 .collect(Collectors.toList());
 
-        Game lastGame = allGames.stream().max(Comparator.comparing(Game::getId)).orElse(null);
-        java.time.LocalDate lastGameDate = lastGame != null ? lastGame.getDate() : null;
+        // Buckets are measured from the last game that was scored
+        Game lastGame = allGames.stream()
+                .filter(g -> KOB.config().countsForScoring(resultsByGame.getOrDefault(g, List.of()).size()))
+                .max(Comparator.comparing(Game::getId)).orElse(null);
         long lastGameId = lastGame != null ? lastGame.getId() : 0;
         java.time.LocalDate referenceDate = java.time.LocalDate.now();
 
@@ -485,8 +489,8 @@ public class HtmlWriter {
             int numPlayers = results.size();
             int numTiers = Math.max(1, numPlayers / 4);
 
-            boolean enoughPlayers = numPlayers >= KOB.config().minimumNbPlayers;
-            boolean withinYear = !KOB.config().limitToAYear || lastGameDate == null
+            boolean enoughPlayers = KOB.config().countsForScoring(numPlayers);
+            boolean withinYear = !KOB.config().limitToAYear
                     || game.getDate().isAfter(referenceDate.minusYears(1));
             boolean counted = enoughPlayers && withinYear;
             long gap = lastGameId - game.getId();
@@ -495,7 +499,7 @@ public class HtmlWriter {
                       : gap < KOB.config().recentWindowSize * 2 ? "mid avg"
                       : "old avg")
                     : "";
-            String notCountedReason = !enoughPlayers ? "< " + KOB.config().minimumNbPlayers + " players"
+            String notCountedReason = !enoughPlayers ? "under " + KOB.config().minimumNbPlayers + " players"
                     : !withinYear ? "&gt; 1 year old" : "";
 
             // Compute starting tiers from pre-game master score rank
@@ -617,9 +621,9 @@ public class HtmlWriter {
         sb.append("<span id=\"evoLabel\" class=\"evo-label\"></span>");
         sb.append("</div>\n");
         sb.append("<div class=\"evo-speed-group\"><span>Speed:</span>");
-        sb.append("<button class=\"evo-speed-btn\" onclick=\"setEvoSpeed(120,this)\">Slow</button>");
-        sb.append("<button class=\"evo-speed-btn active\" onclick=\"setEvoSpeed(50,this)\">Normal</button>");
-        sb.append("<button class=\"evo-speed-btn\" onclick=\"setEvoSpeed(16,this)\">Fast</button>");
+        sb.append("<button class=\"evo-speed-btn\" onclick=\"setEvoSpeed(900,this)\">Slow</button>");
+        sb.append("<button class=\"evo-speed-btn active\" onclick=\"setEvoSpeed(480,this)\">Normal</button>");
+        sb.append("<button class=\"evo-speed-btn\" onclick=\"setEvoSpeed(180,this)\">Fast</button>");
         sb.append("</div>\n");
         sb.append("</div>\n"); // evo-controls
 
@@ -694,10 +698,9 @@ public class HtmlWriter {
 
         // ── State ─────────────────────────────────────────────────────────────
         "let evoRankings=null;\n" +
-        "let evoCurrent=0,evoPlaying=false,evoTimer=null,evoSpeed=600,evoInited=false;\n" +
+        "let evoCurrent=0,evoPlaying=false,evoTimer=null,evoSpeed=480,evoInited=false;\n" +
         "let evoSelectedPlayer='';\n" +
         "let evoAnimFrame=null,evoAnimStart=null,evoAnimFrom=null,evoAnimTo=null;\n" +
-        "const EVO_TRANS_MS=480;\n" +
         "let evoCurrentBarState={};\n" +
 
         // ── Init ──────────────────────────────────────────────────────────────
@@ -788,7 +791,7 @@ public class HtmlWriter {
 
         "function evoAnimTick(ts){\n" +
         "if(!evoAnimStart)evoAnimStart=ts;\n" +
-        "const t=Math.min((ts-evoAnimStart)/EVO_TRANS_MS,1);\n" +
+        "const t=Math.min((ts-evoAnimStart)/evoSpeed,1);\n" +
         "evoCurrentBarState=evoInterp(evoAnimFrom,evoAnimTo,t);\n" +
         "evoDrawBarRace('top10Canvas',evoCurrentBarState);\n" +
         "if(evoSelectedPlayer)evoDrawPlayerLines(evoCurrent,evoSelectedPlayer);\n" +
@@ -887,7 +890,7 @@ public class HtmlWriter {
         return "<style>\n" +
             ":root{--navy:#1E4470;--blue:#4472C4;--light:#E0EBFA;--gold:#c9a227;--silver:#9e9e9e;--bronze:#a0522d;" +
             "--bg:#f4f6fb;--card:#fff;--text:#1a1a2e;--muted:#6b7280;--radius:10px;--shadow:0 2px 12px rgba(0,0,0,.10);" +
-            "--up:#16a34a;--down:#dc2626;--stay:#6b7280}" +
+            "--up:#16a34a;--down:#dc2626;--stay:#6b7280;--border:#c5d0e0}" +
             "*{box-sizing:border-box;margin:0;padding:0}" +
             "body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--text);font-size:14px}" +
             "header{background:var(--navy);color:#fff;position:sticky;top:0;z-index:100;box-shadow:0 2px 8px rgba(0,0,0,.3)}" +

@@ -67,5 +67,5 @@ Global stats highlight the single leading player for each metric.
 ## Notes
 
 - Statistics cover **all games** in the dataset, not just the last year (unlike the master score).
-- A game must have more than **8 players** (`MINIMUM_NB_PLAYERS`) to be counted.
+- A game needs at least **9 players** (`scoring.minimum.players`) to be counted. Smaller games are listed but not counted.
 - Players with no pre-game master score snapshot (e.g. the very first game ever) fall back to using their finishing tier as their starting tier — they are counted as "stayed" for that game.
