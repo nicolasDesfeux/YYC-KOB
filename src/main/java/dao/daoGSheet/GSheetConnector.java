@@ -37,6 +37,7 @@ import org.apache.logging.log4j.Logger;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.math.RoundingMode;
 import java.security.GeneralSecurityException;
 import java.time.LocalDateTime;
@@ -98,30 +99,85 @@ public class GSheetConnector {
         return sheetsService;
     }
 
-    /** Generic read — returns null on error or empty sheet. */
+    /**
+     * Generic read. Returns null for an empty range. A failed read throws: taking
+     * it for an empty sheet would let the run overwrite data it never saw.
+     */
     public List<List<Object>> readRange(String range) {
         try {
             ValueRange response = getSheetsService().spreadsheets().values()
                     .get(spreadsheetId, range).execute();
             return response.getValues();
         } catch (IOException e) {
-            log.error("Error reading range {}", range, e);
-            return null;
+            throw new UncheckedIOException("Could not read " + range, e);
         }
     }
 
-    /** Generic write — clears the range then writes all rows. */
-    public void writeRange(String range, List<List<Object>> rows) {
+    /**
+     * Like {@link #readRange} but returns raw cell values rather than their
+     * display text, so a number shown as "63.4" comes back at full precision.
+     */
+    public List<List<Object>> readRangeUnformatted(String range) {
+        try {
+            ValueRange response = getSheetsService().spreadsheets().values()
+                    .get(spreadsheetId, range)
+                    .setValueRenderOption("UNFORMATTED_VALUE").execute();
+            return response.getValues();
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not read " + range, e);
+        }
+    }
+
+    /**
+     * Replaces everything in {@code range} with {@code rows}, in one request.
+     * Leftover old rows are blanked in that same request, so a failure part-way
+     * cannot leave the sheet empty.
+     */
+    public void replaceRows(String range, List<List<Object>> rows) {
+        List<List<Object>> existing = readRange(range);
+        int width = rows.stream().mapToInt(List::size).max().orElse(1);
+        List<List<Object>> padded = new ArrayList<>(rows);
+        for (int i = rows.size(); existing != null && i < existing.size(); i++) {
+            padded.add(Collections.nCopies(width, ""));
+        }
+        try {
+            getSheetsService().spreadsheets().values()
+                    .update(spreadsheetId, range, new ValueRange().setValues(padded))
+                    .setValueInputOption("RAW").execute();
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not write " + range, e);
+        }
+    }
+
+    /** Writes one cell; row and column are zero-based. */
+    public void writeCell(String sheetName, int row, int col, Object value) {
+        String range = "'" + sheetName + "'!" + columnName(col) + (row + 1);
+        try {
+            getSheetsService().spreadsheets().values()
+                    .update(spreadsheetId, range,
+                            new ValueRange().setValues(List.of(List.of(value))))
+                    .setValueInputOption("RAW").execute();
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not write " + range, e);
+        }
+    }
+
+    /** Clears the values in one zero-based column, keeping its formatting. */
+    public void clearColumn(String sheetName, int col) {
+        String range = "'" + sheetName + "'!" + columnName(col) + ":" + columnName(col);
         try {
             getSheetsService().spreadsheets().values()
                     .clear(spreadsheetId, range, new ClearValuesRequest()).execute();
-            getSheetsService().spreadsheets().values()
-                    .update(spreadsheetId, range, new ValueRange().setValues(rows))
-                    .setValueInputOption("RAW").execute();
         } catch (IOException e) {
-            log.error("Error writing range {}", range, e);
-            throw new RuntimeException(e);
+            throw new UncheckedIOException("Could not clear " + range, e);
         }
+    }
+
+    /** Spreadsheet letters for a zero-based column: 0 is A, 25 is Z, 26 is AA. */
+    static String columnName(int col) {
+        StringBuilder name = new StringBuilder();
+        for (int c = col; c >= 0; c = c / 26 - 1) name.insert(0, (char) ('A' + c % 26));
+        return name.toString();
     }
 
     /** Appends a single row after the last row with data in the given sheet. */
@@ -156,18 +212,6 @@ public class GSheetConnector {
         }
     }
 
-    /** Clears all data rows (keeps row 1 header) in the given sheet. */
-    public void clearSheetData(String sheetName) {
-        try {
-            String range = "'" + sheetName + "'!A2:ZZ10000";
-            getSheetsService().spreadsheets().values()
-                    .clear(spreadsheetId, range, new ClearValuesRequest()).execute();
-        } catch (IOException e) {
-            log.error("Error clearing data in sheet '{}'", sheetName, e);
-            throw new RuntimeException(e);
-        }
-    }
-
     /**
      * Drops the cached "Game Results" snapshot so the next read reflects writes
      * made during this run. Without it a freshly imported game stays invisible
@@ -187,11 +231,11 @@ public class GSheetConnector {
                         .execute();
                 List<List<Object>> values = response.getValues();
                 if (values == null || values.isEmpty()) {
-                    log.error("No data found.");
+                    throw new IllegalStateException("'" + RESULTS_SHEET + "' is empty");
                 }
                 data = values;
             } catch (IOException e) {
-                log.error(e);
+                throw new UncheckedIOException("Could not read " + RESULTS_SHEET, e);
             }
         }
         return data;
@@ -220,10 +264,8 @@ public class GSheetConnector {
         lines.add(new ArrayList<>()); // blank separator row
 
         // Ranking list
-        LocalDateTime localDateTime = LocalDateTime.now();
-        ZoneId zoneId = ZoneId.of("Canada/Mountain");
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-        String formattedDateTime = localDateTime.atZone(zoneId).format(formatter);
+        String formattedDateTime = LocalDateTime.now(ZoneId.of("America/Edmonton")).format(formatter);
 
         List<Object> header = new ArrayList<>();
         header.add("Ranking as of: ");

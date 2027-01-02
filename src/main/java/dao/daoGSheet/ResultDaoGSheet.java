@@ -6,14 +6,15 @@ import dao.daoInterface.ResultDao;
 import dto.Game;
 import dto.Player;
 import dto.Result;
-import kob.KOB;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class ResultDaoGSheet implements ResultDao {
     private static final Logger log = LogManager.getLogger(ResultDaoGSheet.class);
@@ -35,16 +36,16 @@ public class ResultDaoGSheet implements ResultDao {
         if (results == null) {
             log.debug("Getting all results from sheet");
             results = new ArrayList<>();
-            // Use the authoritative game list from GameDao so IDs are guaranteed to match.
-            List<Game> allGames = games.getAllGames();
             List<List<Object>> sheet = connector.getResults();
-            int gameIndex = 0;
-            for (int i = 1; i < sheet.size() && gameIndex < allGames.size(); i++) {
+            Set<Long> seen = new HashSet<>();
+            for (int i = 1; i < sheet.size(); i++) {
                 List<Object> objects = sheet.get(i);
-                long count = objects.stream().filter(object -> object != null && !object.toString().isEmpty()).count() - 2;
-                if (count > KOB.config().minimumNbPlayers) {
-                    Game currentGame = allGames.get(gameIndex++);
-for (int j = 2; j < sheet.get(0).size(); j++) {
+                // Match on the row's own game ID, never on position: rows may be out
+                // of order, and GameDao skips the ones it cannot use.
+                Game parsed = GameDaoGSheet.parseGame(objects);
+                Game currentGame = parsed == null ? null : games.getGame(parsed.getId());
+                if (currentGame != null && seen.add(currentGame.getId())) {
+                    for (int j = 2; j < sheet.get(0).size(); j++) {
                         Object object = j < objects.size() ? objects.get(j) : null;
                         if (object != null && !object.toString().isEmpty()) {
                             String playerName = sheet.get(0).get(j).toString();

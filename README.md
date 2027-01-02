@@ -197,7 +197,7 @@ falls back to the default below, so an unchanged file behaves as it always has.
 | Property                   | Default | Meaning                                                   |
 | -------------------------- | ------- | --------------------------------------------------------- |
 | `scoring.initial.score`    | `50`    | Starting master score for a new or returning player        |
-| `scoring.minimum.players`  | `8`     | Attendance gate — see [Known quirks](#known-quirks)        |
+| `scoring.minimum.players`  | `9`     | Smaller games are shown but not scored                     |
 | `scoring.range.margin`     | `10`    | Padding above/below the field so the edges can still move  |
 | `scoring.recent.window`    | `8`     | Bucket width in games; recent ≤ 8, mid 9–15, old ≥ 16      |
 | `scoring.quartile.divisor` | `4`     | Divisor for the top/bottom sample (4 → quartiles)          |
@@ -253,33 +253,40 @@ retained so `--compare` can validate the engine against it.
 
 ## Adding new games
 
-Paste results into the **`Game Input`** sheet. The import runs automatically
-before every ranking computation, including scheduled ones — no flag needed.
+Enter results in the **`Game Input`** sheet, one column per game:
 
-Row 1 is the header, **row 2 is the date**, and players follow from row 3:
+| Players          | G455                       | G456       |
+| ---------------- | -------------------------- | ---------- |
+| Date             | 2026-09-02                 | 2026-09-05 |
+| Ready            | yes                        |            |
+| Status           | *(filled in by the import)* |            |
+| Chris Mitchell   | 1.5                        | 4          |
+| Brandon Burnside | 1.5                        | 2          |
 
-| Players          | G451       | G452       |
-| ---------------- | ---------- | ---------- |
-| Date             | 2026-09-02 | 2026-09-05 |
-| Chris Mitchell   | 1.5        | 4          |
-| Brandon Burnside | 1.5        | 2          |
-| Mark Patton      | 20         | 18         |
+1. Put the game ID in row 1, the date (`YYYY-MM-DD`), and each finish.
+2. When **every** finish is in, type `yes` in the **Ready** row.
+3. The next scheduled run imports it. To import right away, run the workflow
+   from the Actions tab.
+4. Check the **Status** row for the result, or for what needs fixing.
 
-**The date row does double duty.** It supplies the date the game was played, and
-it acts as a ready marker: a game column with no valid date is left in the sheet
-rather than imported. That means you can stage a game while you are still
-entering it without a scheduled run picking it up half-finished.
+`Date`, `Ready` and `Status` are found by their label in column A, so they can
+sit on any row. The import adds any that are missing.
 
-The importer will:
+A ready game is checked as a whole, and nothing is written unless it passes:
 
-1. Parse each game ID from its column header (any header matching `G<number>`).
-2. Skip any column whose date is missing or unparseable, leaving it staged.
-3. Append one correctly-ordered row per game to `Game Results`, dated.
-4. **Register unknown players automatically** as new columns in the
-   `Game Results` header.
-5. **Skip any game ID already present**, so a re-run cannot double-count.
-6. Clear the staging sheet **only when nothing was left behind** — if any game
-   was undated or a duplicate, the sheet is kept so no input is destroyed.
+- the date is valid and not in the future
+- the game ID is new, and is not in two columns
+- every finish is a number, and no player is listed twice
+- finishes fill places 1 to N with no gap. A tie can be entered as the average
+  (`1.5, 1.5, 3`) or as the shared place (`1, 1, 3`); Status points out the latter,
+  because it scores differently.
+
+Imported columns are cleared and everything else is left alone, including the
+player names. A name that is not in `Game Results` is added as a new player and
+called out in Status, which is where a typo will show up.
+
+Games with fewer than 9 players are imported and listed on the Games tab, but do
+not affect scores or statistics.
 
 ---
 
@@ -295,10 +302,12 @@ java -jar target/kob-1.0-SNAPSHOT.jar [command] [--debug-player "Name"]
 | `--as-of YYYY-MM-DD`| Rebuild the standings as they were on a given date                   |
 | `--compare`         | Score the full history from scratch and report accuracy vs `Sheet8`  |
 | `--clear-cache`     | Wipe `Computed Scores` so the next run recomputes from scratch       |
+| `--migrate-sheet8`  | Preview importing `Sheet8` scores into `Computed Scores` (read-only) |
+| `--migrate-sheet8 --apply` | Back up `Computed Scores` to a local CSV, import, verify     |
 | `--debug-player "Name"` | Print that player's bucket-by-bucket breakdown; combines with any command |
 
-`--as-of` never writes to the score cache, so historical queries cannot corrupt
-the live data.
+`--as-of` and `--compare` only read the spreadsheet: they import nothing and
+write nothing back. Unrecognised arguments stop the run before it starts.
 
 `--compare` reports per-game mean absolute error, worst single-player deviation,
 and an overall MAE against the legacy `Sheet8` values — the quickest way to tell
@@ -314,16 +323,18 @@ pre- and post-game master scores, the score range, and the quartile averages.
 Generated as a single self-contained `dashboard.html`:
 
 - **Ranking** — podium plus a sortable, searchable table of current standings.
-  Each row carries position change since the previous game (▲/▼), the score
-  delta, a sparkline of the last ten games, games played, home tier, and the
-  date last played. Rows are banded in fours to mirror how courts are formed,
+  Each row carries the places gained or lost (▲/▼) and the score change from the
+  last game alone; results expiring between games do not affect them. Also a
+  sparkline of the last ten games, games played, home tier, and the date last
+  played. Rows are banded in fours to mirror how courts are formed,
   and players on an identical score share a rank.
 - **Statistics** — global leaders (most wins, most games, per-tier records) and
   a per-player breakdown.
 - **Games** — full history. Each game expands to show tier groupings, winners,
   tier movement, and per-player score deltas. Each is labelled with whether it
   counted and which bucket it currently falls in (recent / mid avg / old avg).
-- **Evolution** — an animated bar chart race of the top 10 over time, plus
+- **Evolution** — an animated bar chart race of the top 10 over time, ending on
+  the current ranking, plus
   per-player score and rank charts.
 
 ---
@@ -336,7 +347,8 @@ Generated as a single self-contained `dashboard.html`:
    enabled, and download its JSON key.
 
 2. **Save the key** to `src/main/resources/credentials.json`.
-   This path is gitignored — never commit it.
+   This path is gitignored — never commit it. `mvn package` copies the key into
+   the jar, so do not share the jar either.
 
 3. **Share the spreadsheet** with the service account's `client_email` (found in
    the JSON key), granting **Editor** access. The spreadsheet can live in anyone's
@@ -398,7 +410,7 @@ later run refreshes what it points at.
 
 Set `site.base.url` in `config.properties` to that address. The page then carries
 OpenGraph tags, so pasting the link into Messenger renders a preview card naming
-the current leader and the update time instead of a bare URL. The summary is
+the current leader and the last game instead of a bare URL. The summary is
 rebuilt on every run, so a re-shared link reflects the current standings.
 
 Two caveats worth knowing:
@@ -423,6 +435,7 @@ src/main/java/
 ├── kob/
 │   ├── KOB.java                  Entry point, forward pass over history, CLI
 │   ├── ScoringEngine.java        The scoring maths as pure functions
+│   ├── LastGameEffect.java       What the last game did to the ranking
 │   ├── KobConfig.java            Tunable parameters loaded from properties
 │   └── StatisticsComputer.java   Global and per-player statistics
 ├── dto/
@@ -455,24 +468,20 @@ fractional tie positions, all three recency buckets and their boundaries at
 gap 8 and gap 16, the one-year cutoff tracking the reference date, config
 parsing and fallback, and name normalisation.
 
-Two tests pin behaviour that is *current* rather than *correct*, and say so in
-their names — see Known quirks below.
+The importer and the results loader are tested against an in-memory sheet.
+
+One test pins behaviour that is *current* rather than *correct*, and says so in
+its name — see Known quirks below.
 
 ---
 
 ## Known quirks
 
-**The attendance gate is off by one.** `MINIMUM_NB_PLAYERS` is 8, but the loaders
-in `GameDaoGSheet` and `ResultDaoGSheet` test `count > MINIMUM_NB_PLAYERS`, so a
-game needs **9 or more** players to load at all. `HtmlWriter` separately tests
-`>= MINIMUM_NB_PLAYERS`. Since games with 8 or fewer players never load, that
-branch is unreachable for exactly-8 and the effective threshold everywhere is 9.
-Worth reconciling to a single comparison.
-
 **Score cache versus engine changes.** `Computed Scores` is replayed over the
 forward pass, so cached values win over freshly computed ones. After changing
 the scoring rules, run `--clear-cache` — otherwise the old numbers persist and
-the dashboard will appear not to have picked up the change.
+the dashboard will appear not to have picked up the change. The same goes for
+correcting or backfilling an old game. Clearing also drops manual overrides.
 
 **A tiny field collapses the score floor to zero.** When a game has fewer
 players than `scoring.quartile.divisor`, the quartile sample is empty and both
@@ -481,6 +490,3 @@ player, but the floor is only ever clamped *downward*, so it stays at zero
 instead of rising to the weakest player. The attendance gate makes this
 unreachable in practice; `ScoringEngineTest.tinyFieldCollapsesFloor` pins the
 behaviour so a future change to the gate cannot introduce it silently.
-
-**Dates are entered by hand.** The importer leaves the date column blank. A game
-with no date will not load, which can look like a silent import failure.

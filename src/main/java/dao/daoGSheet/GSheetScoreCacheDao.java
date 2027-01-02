@@ -69,7 +69,8 @@ public class GSheetScoreCacheDao implements ScoreCacheDao {
      * Columns 0–3 (Rank, Players, Calculated Master Score, Initial M Score) are skipped.
      */
     public Map<Long, Map<String, Double>> loadFromSheet8() {
-        List<List<Object>> rows = connector.readRange("Sheet8!A1:ZZ1000");
+        // Unformatted: display rounding in the sheet must not leak into the scores
+        List<List<Object>> rows = connector.readRangeUnformatted("Sheet8!A1:ZZ1000");
         if (rows == null || rows.size() < 2) {
             log.warn("Sheet8 is empty or missing");
             return Collections.emptyMap();
@@ -152,7 +153,7 @@ public class GSheetScoreCacheDao implements ScoreCacheDao {
                                             Math.round(playerEntry.getValue() * 100.0) / 100.0)));
                 });
 
-        connector.writeRange(RANGE, rows);
+        connector.replaceRows(RANGE, rows);
         log.info("Saved score cache: {} games, {} total entries",
                 scores.size(), scores.values().stream().mapToInt(Map::size).sum());
     }

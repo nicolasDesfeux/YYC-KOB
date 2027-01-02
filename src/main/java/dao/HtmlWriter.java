@@ -6,10 +6,13 @@ import dto.Player;
 import dto.PlayerStats;
 import dto.Result;
 import kob.KOB;
+import kob.LastGameEffect;
 
 import java.io.IOException;
-import java.io.PrintWriter;
 import java.math.RoundingMode;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -18,7 +21,9 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -50,31 +55,38 @@ public class HtmlWriter {
     public void write(String outputPath, List<Player> ranking,
                       GlobalStats global, List<PlayerStats> playerStats,
                       List<Game> allGames, Map<Game, List<Result>> resultsByGame,
-                      Map<Long, Map<String, Double>> computedScores) throws IOException {
-        try (PrintWriter out = new PrintWriter(outputPath, "UTF-8")) {
-            out.print(buildHtml(ranking, global, playerStats, allGames, resultsByGame, computedScores));
-        }
+                      Map<Long, Map<String, Double>> computedScores,
+                      Map<String, LastGameEffect.Move> lastMoves, LocalDate referenceDate) throws IOException {
+        Files.writeString(Path.of(outputPath),
+                buildHtml(ranking, global, playerStats, allGames, resultsByGame, computedScores,
+                        lastMoves, referenceDate));
     }
 
     private String buildHtml(List<Player> ranking, GlobalStats global, List<PlayerStats> playerStats,
                               List<Game> allGames, Map<Game, List<Result>> resultsByGame,
-                              Map<Long, Map<String, Double>> computedScores) {
-        String ts = LocalDateTime.now(ZoneId.of("Canada/Mountain"))
-                .format(DateTimeFormatter.ofPattern("MMMM d, yyyy 'at' HH:mm"));
+                              Map<Long, Map<String, Double>> computedScores,
+                              Map<String, LastGameEffect.Move> lastMoves, LocalDate referenceDate) {
+        String ts = LocalDateTime.now(ZoneId.of("America/Edmonton"))
+                .format(DateTimeFormatter.ofPattern("MMM d, yyyy 'at' HH:mm", Locale.ENGLISH));
+        // How current the standings are depends on the last game, not on when the page was built
+        Game latest = allGames.get(allGames.size() - 1);
+        String lastGame = "Last game: #" + latest.getId() + ", " + shortDate(latest.getDate());
 
         StringBuilder sb = new StringBuilder();
         sb.append("<!DOCTYPE html><html lang=\"en\"><head>\n");
         sb.append("<meta charset=\"UTF-8\">\n");
         sb.append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n");
-        sb.append("<title>KOB Dashboard</title>\n");
-        sb.append(socialTags(ranking, ts));
+        sb.append("<title>King of the Beach - Calgary</title>\n");
+        // Full names are on this page: keep it reachable by link, not by search
+        sb.append("<meta name=\"robots\" content=\"noindex\">\n");
+        sb.append(socialTags(ranking, lastGame));
         sb.append(css());
         sb.append("</head><body>\n");
 
         sb.append("<header>");
         sb.append("<div class=\"header-inner\">");
-        sb.append("<span class=\"logo\">&#127183; KOB</span>");
-        sb.append("<span class=\"ts\">Updated ").append(ts).append("</span>");
+        sb.append("<span class=\"logo\">&#127183; King of the Beach - Calgary</span>");
+        sb.append("<span class=\"ts\"><b>").append(lastGame).append("</b><br>Page updated ").append(ts).append("</span>");
         sb.append("</div>");
         sb.append("<nav class=\"tabs\">");
         sb.append("<button class=\"tab active\" onclick=\"showTab('ranking',this)\">&#127942; Ranking</button>");
@@ -85,13 +97,13 @@ public class HtmlWriter {
         sb.append("</header>\n");
 
         sb.append("<main>\n");
-        sb.append(rankingTab(ranking, playerStats, allGames, resultsByGame, computedScores));
+        sb.append(rankingTab(ranking, playerStats, resultsByGame, computedScores, lastMoves, scoredGameLabel(allGames, resultsByGame)));
         sb.append(statisticsTab(global, playerStats));
-        sb.append(gamesTab(allGames, resultsByGame));
+        sb.append(gamesTab(allGames, resultsByGame, referenceDate));
         sb.append(evolutionTab(playerStats));
         sb.append("</main>\n");
 
-        sb.append(js(playerStats, global.maxTier, allGames, resultsByGame, computedScores));
+        sb.append(js(playerStats, global.maxTier, allGames, computedScores, ranking, referenceDate));
         sb.append("</body></html>");
         return sb.toString();
     }
@@ -104,21 +116,21 @@ public class HtmlWriter {
      * on every run means a re-shared link reflects the current standings rather
      * than whatever was true the first time it was scraped.
      */
-    private String socialTags(List<Player> ranking, String updated) {
+    private String socialTags(List<Player> ranking, String lastGame) {
         String summary;
         if (ranking.isEmpty()) {
-            summary = "Rankings for King of the Beach Calgary. Updated " + updated + ".";
+            summary = "Rankings for King of the Beach Calgary. " + lastGame + ".";
         } else {
             Player leader = ranking.get(0);
-            summary = String.format("%s leads on %.1f \u00b7 %d players ranked \u00b7 updated %s",
+            summary = String.format("%s leads on %.1f \u00b7 %d players ranked \u00b7 %s",
                     leader.getName(),
                     leader.getMasterScore().setScale(1, RoundingMode.HALF_UP).doubleValue(),
-                    ranking.size(), updated);
+                    ranking.size(), lastGame);
         }
 
         StringBuilder sb = new StringBuilder();
         sb.append("<meta name=\"description\" content=\"").append(esc(summary)).append("\">\n");
-        sb.append("<meta property=\"og:title\" content=\"KOB Calgary \u2014 Rankings\">\n");
+        sb.append("<meta property=\"og:title\" content=\"King of the Beach - Calgary\">\n");
         sb.append("<meta property=\"og:description\" content=\"").append(esc(summary)).append("\">\n");
         sb.append("<meta property=\"og:type\" content=\"website\">\n");
         sb.append("<meta property=\"og:site_name\" content=\"King of the Beach Calgary\">\n");
@@ -135,7 +147,7 @@ public class HtmlWriter {
         } else {
             sb.append("<meta name=\"twitter:card\" content=\"summary\">\n");
         }
-        sb.append("<meta name=\"twitter:title\" content=\"KOB Calgary \u2014 Rankings\">\n");
+        sb.append("<meta name=\"twitter:title\" content=\"King of the Beach - Calgary\">\n");
         sb.append("<meta name=\"twitter:description\" content=\"").append(esc(summary)).append("\">\n");
         return sb.toString();
     }
@@ -145,42 +157,51 @@ public class HtmlWriter {
     // -------------------------------------------------------------------------
 
     /** One row of the ranking table, with everything needed to render it. */
-    private record RankRow(Player player, int rank, Integer previousRank,
-                           Double scoreDelta, List<Double> spark,
-                           int gamesPlayed, int homeTier, java.time.LocalDate lastPlayed) {
-        /** Positions gained since the previous game; positive is upward. */
-        Integer movement() { return previousRank == null ? null : previousRank - rank; }
+    private record RankRow(Player player, int rank, LastGameEffect.Move move, List<Double> spark,
+                           int gamesPlayed, int homeTier, LocalDate lastPlayed) {}
+
+    /** "game #454 (Apr 18, 2026)" for the last game that affected scores. */
+    private static String scoredGameLabel(List<Game> allGames, Map<Game, List<Result>> resultsByGame) {
+        return lastScored(allGames, resultsByGame)
+                .map(g -> "game #" + g.getId() + " (" + shortDate(g.getDate()) + ")").orElse("the last game");
+    }
+
+    private static Optional<Game> lastScored(List<Game> allGames, Map<Game, List<Result>> resultsByGame) {
+        return allGames.stream()
+                .filter(g -> KOB.config().countsForScoring(resultsByGame.getOrDefault(g, List.of()).size()))
+                .max(Comparator.comparing(Game::getId));
     }
 
     private String rankingTab(List<Player> ranking, List<PlayerStats> playerStats,
-                              List<Game> allGames, Map<Game, List<Result>> resultsByGame,
-                              Map<Long, Map<String, Double>> computedScores) {
+                              Map<Game, List<Result>> resultsByGame, Map<Long, Map<String, Double>> computedScores,
+                              Map<String, LastGameEffect.Move> lastMoves, String lastGame) {
         StringBuilder sb = new StringBuilder();
         sb.append("<div id=\"tab-ranking\" class=\"tab-content\">\n");
 
         if (ranking.size() >= 3) {
             sb.append("<div class=\"podium\">\n");
-            podiumCard(sb, ranking, 1, "silver", "2nd", "&#129208;");
-            podiumCard(sb, ranking, 0, "gold",   "1st", "&#127942;");
-            podiumCard(sb, ranking, 2, "bronze", "3rd", "&#129209;");
+            podiumCard(sb, ranking, 1, "silver", "2nd", "&#129352;");
+            podiumCard(sb, ranking, 0, "gold",   "1st", "&#128081;");
+            podiumCard(sb, ranking, 2, "bronze", "3rd", "&#129353;");
             sb.append("</div>\n");
         }
 
-        List<RankRow> rows = buildRankRows(ranking, playerStats, allGames, resultsByGame, computedScores);
+        List<RankRow> rows = buildRankRows(ranking, playerStats, resultsByGame, computedScores, lastMoves);
 
+        sb.append("<p class=\"table-note\">+/- and Change show the effect of ").append(lastGame).append(" only.</p>\n");
         sb.append("<div class=\"table-wrap\">\n");
         sb.append("<input class=\"search-box\" type=\"text\" placeholder=\"Search player...\" oninput=\"filterTable('rankingTable',this.value)\">\n");
         sb.append("<table id=\"rankingTable\" class=\"data-table sortable ranking-table\">\n");
         sb.append("<thead><tr>");
         sb.append("<th onclick=\"sortTable('rankingTable',0,'num')\">#</th>");
-        sb.append("<th onclick=\"sortTable('rankingTable',1,'num')\" title=\"Positions gained or lost since the previous game\">+/-</th>");
+        sb.append("<th onclick=\"sortTable('rankingTable',1,'num')\" title=\"Places gained or lost in the last game\">+/-</th>");
         sb.append("<th onclick=\"sortTable('rankingTable',2,'str')\">Player</th>");
         sb.append("<th onclick=\"sortTable('rankingTable',3,'num')\">Master Score</th>");
-        sb.append("<th onclick=\"sortTable('rankingTable',4,'num')\" title=\"Change in master score since the previous game\">Change</th>");
+        sb.append("<th onclick=\"sortTable('rankingTable',4,'num')\" title=\"Change in master score from the last game\">Change</th>");
         sb.append("<th class=\"col-trend\">Trend</th>");
-        sb.append("<th onclick=\"sortTable('rankingTable',6,'num')\">Games</th>");
-        sb.append("<th onclick=\"sortTable('rankingTable',7,'num')\" title=\"Tier this player appears in most often\">Tier</th>");
-        sb.append("<th onclick=\"sortTable('rankingTable',8,'str')\">Last played</th>");
+        sb.append("<th onclick=\"sortTable('rankingTable',6,'num')\" class=\"col-wide\">Games</th>");
+        sb.append("<th onclick=\"sortTable('rankingTable',7,'num')\" class=\"col-wide\" title=\"Tier this player appears in most often\">Tier</th>");
+        sb.append("<th onclick=\"sortTable('rankingTable',8,'str')\" class=\"col-wide\">Last played</th>");
         sb.append("</tr></thead><tbody>\n");
 
         int previousTier = -1;
@@ -193,13 +214,15 @@ public class HtmlWriter {
             if (block != previousTier && r.rank() > 3) rowCls += " tier-start";
             previousTier = block;
 
-            sb.append("<tr").append(rowCls.isBlank() ? "" : " class=\"" + rowCls.trim() + "\"").append(">");
+            String name = esc(r.player().getName());
+            sb.append("<tr data-player=\"").append(name).append("\"")
+              .append(rowCls.isBlank() ? "" : " class=\"" + rowCls.trim() + "\"").append(">");
             sb.append("<td>").append(r.rank()).append("</td>");
 
             // Movement
-            Integer mv = r.movement();
+            Integer mv = r.move() == null ? null : r.move().places();
             if (mv == null) {
-                sb.append("<td data-sort=\"0\" class=\"mv-new\" title=\"No previous ranking\">&#8226;</td>");
+                sb.append("<td data-sort=\"0\" class=\"mv-new\" title=\"New to the ranking\">&#8226;</td>");
             } else if (mv > 0) {
                 sb.append("<td data-sort=\"").append(mv).append("\" class=\"mv-up\">&#9650;").append(mv).append("</td>");
             } else if (mv < 0) {
@@ -208,25 +231,30 @@ public class HtmlWriter {
                 sb.append("<td data-sort=\"0\" class=\"mv-same\">&ndash;</td>");
             }
 
-            sb.append("<td>").append(esc(r.player().getName())).append("</td>");
+            // On phones the last three columns move under the name
+            sb.append("<td data-sort=\"").append(name).append("\">").append(name)
+              .append("<span class=\"row-meta\">").append(r.gamesPlayed()).append(" games")
+              .append(r.homeTier() > 0 ? " &middot; T" + r.homeTier() : "")
+              .append(r.lastPlayed() == null ? "" : " &middot; " + shortDate(r.lastPlayed()))
+              .append("</span></td>");
             sb.append("<td class=\"score-cell\">")
               .append(String.format("%.2f", r.player().getMasterScore().setScale(2, RoundingMode.HALF_UP).doubleValue()))
               .append("</td>");
 
             // Score delta
-            if (r.scoreDelta() == null) {
+            if (r.move() == null || r.move().change() == null) {
                 sb.append("<td data-sort=\"0\" class=\"delta-neu\">&ndash;</td>");
             } else {
-                double d = r.scoreDelta();
+                double d = r.move().change();
                 String cls = d > 0.05 ? "delta-pos" : d < -0.05 ? "delta-neg" : "delta-neu";
                 sb.append("<td data-sort=\"").append(String.format("%.4f", d)).append("\" class=\"").append(cls).append("\">")
                   .append(d >= 0 ? "+" : "").append(String.format("%.1f", d)).append("</td>");
             }
 
             sb.append("<td class=\"col-trend\">").append(sparkline(r.spark())).append("</td>");
-            sb.append("<td>").append(r.gamesPlayed()).append("</td>");
-            sb.append("<td>").append(r.homeTier() > 0 ? "T" + r.homeTier() : "&ndash;").append("</td>");
-            sb.append("<td data-sort=\"").append(r.lastPlayed() == null ? "" : r.lastPlayed())
+            sb.append("<td class=\"col-wide\">").append(r.gamesPlayed()).append("</td>");
+            sb.append("<td class=\"col-wide\">").append(r.homeTier() > 0 ? "T" + r.homeTier() : "&ndash;").append("</td>");
+            sb.append("<td class=\"col-wide\" data-sort=\"").append(r.lastPlayed() == null ? "" : r.lastPlayed())
               .append("\">").append(r.lastPlayed() == null ? "&ndash;" : r.lastPlayed().toString()).append("</td>");
             sb.append("</tr>\n");
         }
@@ -237,13 +265,14 @@ public class HtmlWriter {
 
     /** Assembles per-player ranking context: movement, delta, recent trend, activity. */
     private List<RankRow> buildRankRows(List<Player> ranking, List<PlayerStats> playerStats,
-                                        List<Game> allGames, Map<Game, List<Result>> resultsByGame,
-                                        Map<Long, Map<String, Double>> computedScores) {
+                                        Map<Game, List<Result>> resultsByGame,
+                                        Map<Long, Map<String, Double>> computedScores,
+                                        Map<String, LastGameEffect.Move> lastMoves) {
         Map<String, PlayerStats> statsByName = new HashMap<>();
         for (PlayerStats ps : playerStats) statsByName.put(ps.player.getName(), ps);
 
         // Most recent date each player actually appeared.
-        Map<String, java.time.LocalDate> lastPlayed = new HashMap<>();
+        Map<String, LocalDate> lastPlayed = new HashMap<>();
         for (Map.Entry<Game, List<Result>> e : resultsByGame.entrySet()) {
             for (Result r : e.getValue()) {
                 lastPlayed.merge(r.getPlayer().getName(), e.getKey().getDate(),
@@ -252,20 +281,6 @@ public class HtmlWriter {
         }
 
         List<Long> gameIds = computedScores.keySet().stream().sorted().collect(Collectors.toList());
-        // Ranking as it stood after the previous game, for the movement column.
-        Map<String, Integer> previousRanks = new HashMap<>();
-        if (gameIds.size() >= 2) {
-            Map<String, Double> prev = computedScores.get(gameIds.get(gameIds.size() - 2));
-            List<String> ordered = prev.entrySet().stream()
-                    .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
-                    .map(Map.Entry::getKey)
-                    .collect(Collectors.toList());
-            for (int i = 0; i < ordered.size(); i++) previousRanks.put(ordered.get(i), i + 1);
-        }
-        Map<String, Double> previousScores = gameIds.size() >= 2
-                ? computedScores.get(gameIds.get(gameIds.size() - 2))
-                : Map.of();
-
         // The last 10 snapshots drive the trend sparkline.
         List<Long> sparkGames = gameIds.subList(Math.max(0, gameIds.size() - 10), gameIds.size());
 
@@ -285,10 +300,6 @@ public class HtmlWriter {
             if (!scoreKey.equals(lastScoreKey)) sharedRank = displayedRank;
             lastScoreKey = scoreKey;
 
-            Integer prevRank = previousRanks.get(name);
-            Double prevScore = previousScores.get(name);
-            Double delta = prevScore == null ? null : p.getMasterScore().doubleValue() - prevScore;
-
             List<Double> spark = new ArrayList<>();
             for (Long gid : sparkGames) {
                 Double v = computedScores.getOrDefault(gid, Map.of()).get(name);
@@ -296,7 +307,7 @@ public class HtmlWriter {
             }
 
             PlayerStats ps = statsByName.get(name);
-            rows.add(new RankRow(p, rank, prevRank, delta, spark,
+            rows.add(new RankRow(p, rank, lastMoves.get(name), spark,
                     ps == null ? 0 : ps.gamesPlayed,
                     ps == null ? 0 : ps.mostPlayedTier,
                     lastPlayed.get(name)));
@@ -457,7 +468,8 @@ public class HtmlWriter {
     // Games tab
     // -------------------------------------------------------------------------
 
-    private String gamesTab(List<Game> allGames, Map<Game, List<Result>> resultsByGame) {
+    private String gamesTab(List<Game> allGames, Map<Game, List<Result>> resultsByGame,
+                            LocalDate referenceDate) {
         StringBuilder sb = new StringBuilder();
         sb.append("<div id=\"tab-games\" class=\"tab-content\" style=\"display:none\">\n");
         sb.append("<section class=\"section\">\n");
@@ -475,18 +487,16 @@ public class HtmlWriter {
                 .sorted(Comparator.comparing(Game::getId).reversed())
                 .collect(Collectors.toList());
 
-        Game lastGame = allGames.stream().max(Comparator.comparing(Game::getId)).orElse(null);
-        java.time.LocalDate lastGameDate = lastGame != null ? lastGame.getDate() : null;
-        long lastGameId = lastGame != null ? lastGame.getId() : 0;
-        java.time.LocalDate referenceDate = java.time.LocalDate.now();
+        // Buckets are measured from the last game that was scored
+        long lastGameId = lastScored(allGames, resultsByGame).map(Game::getId).orElse(0L);
 
         for (Game game : sorted) {
             List<Result> results = resultsByGame.get(game);
             int numPlayers = results.size();
             int numTiers = Math.max(1, numPlayers / 4);
 
-            boolean enoughPlayers = numPlayers >= KOB.config().minimumNbPlayers;
-            boolean withinYear = !KOB.config().limitToAYear || lastGameDate == null
+            boolean enoughPlayers = KOB.config().countsForScoring(numPlayers);
+            boolean withinYear = !KOB.config().limitToAYear
                     || game.getDate().isAfter(referenceDate.minusYears(1));
             boolean counted = enoughPlayers && withinYear;
             long gap = lastGameId - game.getId();
@@ -495,7 +505,7 @@ public class HtmlWriter {
                       : gap < KOB.config().recentWindowSize * 2 ? "mid avg"
                       : "old avg")
                     : "";
-            String notCountedReason = !enoughPlayers ? "< " + KOB.config().minimumNbPlayers + " players"
+            String notCountedReason = !enoughPlayers ? "under " + KOB.config().minimumNbPlayers + " players"
                     : !withinYear ? "&gt; 1 year old" : "";
 
             // Compute starting tiers from pre-game master score rank
@@ -617,9 +627,9 @@ public class HtmlWriter {
         sb.append("<span id=\"evoLabel\" class=\"evo-label\"></span>");
         sb.append("</div>\n");
         sb.append("<div class=\"evo-speed-group\"><span>Speed:</span>");
-        sb.append("<button class=\"evo-speed-btn\" onclick=\"setEvoSpeed(120,this)\">Slow</button>");
-        sb.append("<button class=\"evo-speed-btn active\" onclick=\"setEvoSpeed(50,this)\">Normal</button>");
-        sb.append("<button class=\"evo-speed-btn\" onclick=\"setEvoSpeed(16,this)\">Fast</button>");
+        sb.append("<button class=\"evo-speed-btn\" onclick=\"setEvoSpeed(900,this)\">Slow</button>");
+        sb.append("<button class=\"evo-speed-btn active\" onclick=\"setEvoSpeed(480,this)\">Normal</button>");
+        sb.append("<button class=\"evo-speed-btn\" onclick=\"setEvoSpeed(180,this)\">Fast</button>");
         sb.append("</div>\n");
         sb.append("</div>\n"); // evo-controls
 
@@ -653,7 +663,12 @@ public class HtmlWriter {
     }
 
     /** Builds the EVO JSON data block embedded in the HTML. */
-    private String buildEvoJson(List<Game> allGames, Map<Long, Map<String, Double>> computedScores) {
+    private String buildEvoJson(List<Game> allGames, Map<Long, Map<String, Double>> computedScores,
+                                List<Player> ranking, LocalDate referenceDate) {
+        // A last frame holds the current ranking, so this tab ends where the Ranking tab
+        // is: results keep expiring after the last game.
+        Map<String, Double> current = new HashMap<>();
+        for (Player p : ranking) current.put(p.getName(), p.getMasterScore().doubleValue());
         List<Game> gamesWithScores = allGames.stream()
                 .filter(g -> computedScores.containsKey(g.getId()))
                 .sorted(Comparator.comparing(Game::getId))
@@ -666,6 +681,7 @@ public class HtmlWriter {
         StringBuilder sb = new StringBuilder("const EVO={\ngames:[");
         for (Game g : gamesWithScores)
             sb.append("{id:").append(g.getId()).append(",date:'").append(g.getDate()).append("'},");
+        sb.append("{id:null,date:'").append(referenceDate).append("'}");
         sb.append("],\nscores:{\n");
 
         for (String name : playerNames) {
@@ -676,7 +692,8 @@ public class HtmlWriter {
                 else sb.append("null");
                 sb.append(",");
             }
-            sb.append("],\n");
+            Double now = current.get(name);
+            sb.append(now == null ? "null" : String.format("%.2f", now)).append("],\n");
         }
         sb.append("}};\n");
         return sb.toString();
@@ -694,13 +711,18 @@ public class HtmlWriter {
 
         // ── State ─────────────────────────────────────────────────────────────
         "let evoRankings=null;\n" +
-        "let evoCurrent=0,evoPlaying=false,evoTimer=null,evoSpeed=600,evoInited=false;\n" +
+        "let evoCurrent=0,evoPlaying=false,evoTimer=null,evoSpeed=480,evoInited=false;\n" +
         "let evoSelectedPlayer='';\n" +
         "let evoAnimFrame=null,evoAnimStart=null,evoAnimFrom=null,evoAnimTo=null;\n" +
-        "const EVO_TRANS_MS=480;\n" +
         "let evoCurrentBarState={};\n" +
 
         // ── Init ──────────────────────────────────────────────────────────────
+        "const evoName=g=>(g.id==null?'Now':'Game #'+g.id)+' \u2014 '+g.date;\n" +
+        // Sizes a canvas to its box at the screen's pixel density; returns CSS-pixel sizes
+        "function evoCanvas(cv){\n" +
+        "const H=+(cv.dataset.h=cv.dataset.h||cv.height),W=cv.clientWidth||800,k=window.devicePixelRatio||1;\n" +
+        "cv.width=Math.round(W*k);cv.height=Math.round(H*k);cv.style.height=H+'px';\n" +
+        "const ctx=cv.getContext('2d');ctx.scale(k,k);return{ctx,W,H};}\n" +
         "function evoInit(){\n" +
         "if(evoInited)return;evoInited=true;\n" +
         "evoRankings=EVO.games.map((_,gi)=>{\n" +
@@ -733,10 +755,10 @@ public class HtmlWriter {
         // ── Bar-race canvas draw ───────────────────────────────────────────────
         "function evoDrawBarRace(cid,state){\n" +
         "const cv=document.getElementById(cid);if(!cv||!cv.parentElement)return;\n" +
-        "cv.width=cv.parentElement.clientWidth||800;\n" +
-        "const ctx=cv.getContext('2d'),W=cv.width,H=cv.height;\n" +
+        "const{ctx,W,H}=evoCanvas(cv);\n" +
         "ctx.clearRect(0,0,W,H);\n" +
-        "const BAR_H=36,GAP=10,ML=200,MR=70,MT=10;\n" +
+        "const slim=W<520,FS=slim?12:13,RW=slim?28:34;\n" +
+        "const BAR_H=36,GAP=10,ML=slim?128:200,MR=slim?8:70,MT=10;\n" +
         "const scores=Object.values(state).filter(p=>p.opacity>0.01).map(p=>p.score);\n" +
         "if(!scores.length)return;\n" +
         "const maxS=Math.max(...scores)*1.06;\n" +
@@ -755,17 +777,15 @@ public class HtmlWriter {
         "  if(bw>0){if(cv.getContext('2d').roundRect)ctx.beginPath(),ctx.roundRect(ML,y,bw,BAR_H,4),ctx.fill();\n" +
         "  else ctx.fillRect(ML,y,bw,BAR_H);}\n" +
         "  ctx.fillStyle='rgba(0,0,0,0.22)';\n" +
-        "  ctx.fillRect(ML,y,34,BAR_H);\n" +
-        "  ctx.fillStyle='#fff';ctx.font='bold 13px sans-serif';ctx.textAlign='center';\n" +
-        "  ctx.fillText('#'+(Math.round(pos.rank)+1),ML+17,y+BAR_H/2+4.5);\n" +
-        "  ctx.fillStyle='#1a1a2e';ctx.font='600 13px sans-serif';ctx.textAlign='right';\n" +
-        "  ctx.fillText(name,ML-10,y+BAR_H/2+4.5);\n" +
-        "  ctx.fillStyle=color;ctx.font='bold 13px sans-serif';ctx.textAlign='left';\n" +
-        "  ctx.fillText(pos.score.toFixed(1),ML+bw+8,y+BAR_H/2+4.5);\n" +
+        "  ctx.fillRect(ML,y,RW,BAR_H);\n" +
+        "  ctx.fillStyle='#fff';ctx.font='bold '+FS+'px sans-serif';ctx.textAlign='center';\n" +
+        "  ctx.fillText('#'+(Math.round(pos.rank)+1),ML+RW/2,y+BAR_H/2+4.5);\n" +
+        "  ctx.fillStyle='#1a1a2e';ctx.font='600 '+FS+'px sans-serif';ctx.textAlign='right';\n" +
+        "  ctx.fillText(name,ML-(slim?6:10),y+BAR_H/2+4.5,ML-8);\n" +
+        "  ctx.fillStyle=slim?'#fff':'#1a1a2e';ctx.font='bold '+FS+'px sans-serif';ctx.textAlign=slim?'right':'left';\n" +
+        "  ctx.fillText(pos.score.toFixed(1),slim?ML+bw-8:ML+bw+8,y+BAR_H/2+4.5);\n" +
         "  ctx.globalAlpha=1.0;});\n" +
-        "const g=EVO.games[evoCurrent];\n" +
-        "ctx.fillStyle='rgba(30,68,112,0.10)';ctx.font='bold 38px sans-serif';ctx.textAlign='right';\n" +
-        "ctx.fillText(g.date,W-MR,H-12);}\n" +
+        "}\n" +
 
         // ── Interpolate between two bar states ────────────────────────────────
         "function evoInterp(from,to,t){\n" +
@@ -788,7 +808,7 @@ public class HtmlWriter {
 
         "function evoAnimTick(ts){\n" +
         "if(!evoAnimStart)evoAnimStart=ts;\n" +
-        "const t=Math.min((ts-evoAnimStart)/EVO_TRANS_MS,1);\n" +
+        "const t=Math.min((ts-evoAnimStart)/evoSpeed,1);\n" +
         "evoCurrentBarState=evoInterp(evoAnimFrom,evoAnimTo,t);\n" +
         "evoDrawBarRace('top10Canvas',evoCurrentBarState);\n" +
         "if(evoSelectedPlayer)evoDrawPlayerLines(evoCurrent,evoSelectedPlayer);\n" +
@@ -813,7 +833,7 @@ public class HtmlWriter {
         "evoCurrentBarState=evoComputeState(evoCurrent);evoRedraw();}\n" +
         "function evoUpdateLabel(){\n" +
         "const g=EVO.games[evoCurrent];\n" +
-        "document.getElementById('evoLabel').textContent='Game #'+g.id+' \u2014 '+g.date;\n" +
+        "document.getElementById('evoLabel').textContent=evoName(g);\n" +
         "document.getElementById('evoSlider').value=evoCurrent;}\n" +
         "function setEvoSpeed(ms,btn){\n" +
         "evoSpeed=ms;\n" +
@@ -832,8 +852,7 @@ public class HtmlWriter {
 
         "function evoDrawPlayerLine(cid,gi,name,rankMode){\n" +
         "const cv=document.getElementById(cid);if(!cv||!cv.parentElement)return;\n" +
-        "cv.width=cv.parentElement.clientWidth||800;\n" +
-        "const ctx=cv.getContext('2d'),W=cv.width,H=cv.height;\n" +
+        "const{ctx,W,H}=evoCanvas(cv);\n" +
         "ctx.clearRect(0,0,W,H);\n" +
         "const ML=52,MR=20,MT=20,MB=38,cw=W-ML-MR,ch=H-MT-MB,N=EVO.games.length;\n" +
         "const vals=[];for(let i=0;i<N;i++){const s=EVO.scores[name]?.[i];\n" +
@@ -867,13 +886,13 @@ public class HtmlWriter {
         "  cv.addEventListener('mousemove',e=>{\n" +
         "    if(!evoSelectedPlayer)return;\n" +
         "    const rect=cv.getBoundingClientRect(),x=e.clientX-rect.left;\n" +
-        "    const N=EVO.games.length,cw=cv.width-72;\n" +
+        "    const N=EVO.games.length,cw=rect.width-72;\n" +
         "    const idx=Math.max(0,Math.min(Math.round(((x-52)/cw)*(N-1)),evoCurrent));\n" +
         "    const g=EVO.games[idx];const s=EVO.scores[evoSelectedPlayer]?.[idx];\n" +
         "    if(s==null)return;\n" +
         "    const r=evoRankings[idx].findIndex(en=>en.name===evoSelectedPlayer)+1;\n" +
         "    const tip=document.getElementById('playerTooltip');\n" +
-        "    tip.innerHTML='<b>Game #'+g.id+' \u2014 '+g.date+'</b><br>Score: '+s.toFixed(1)+'<br>Rank: #'+r;\n" +
+        "    tip.innerHTML='<b>'+evoName(g)+'</b><br>Score: '+s.toFixed(1)+'<br>Rank: #'+r;\n" +
         "    tip.style.display='block';tip.style.left=(e.pageX+14)+'px';tip.style.top=(e.pageY-10)+'px';});\n" +
         "  cv.addEventListener('mouseleave',()=>{\n" +
         "    document.getElementById('playerTooltip').style.display='none';});});}\n";
@@ -887,13 +906,13 @@ public class HtmlWriter {
         return "<style>\n" +
             ":root{--navy:#1E4470;--blue:#4472C4;--light:#E0EBFA;--gold:#c9a227;--silver:#9e9e9e;--bronze:#a0522d;" +
             "--bg:#f4f6fb;--card:#fff;--text:#1a1a2e;--muted:#6b7280;--radius:10px;--shadow:0 2px 12px rgba(0,0,0,.10);" +
-            "--up:#16a34a;--down:#dc2626;--stay:#6b7280}" +
+            "--up:#16a34a;--down:#dc2626;--stay:#6b7280;--border:#c5d0e0}" +
             "*{box-sizing:border-box;margin:0;padding:0}" +
             "body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--text);font-size:14px}" +
             "header{background:var(--navy);color:#fff;position:sticky;top:0;z-index:100;box-shadow:0 2px 8px rgba(0,0,0,.3)}" +
             ".header-inner{display:flex;justify-content:space-between;align-items:center;padding:12px 24px}" +
             ".logo{font-size:1.3em;font-weight:700;letter-spacing:.05em}" +
-            ".ts{font-size:.8em;opacity:.7}" +
+            ".ts{font-size:.8em;opacity:.85;text-align:right;line-height:1.5}" +
             ".tabs{display:flex;gap:4px;padding:0 20px}" +
             ".tab{background:transparent;color:rgba(255,255,255,.7);border:none;border-bottom:3px solid transparent;" +
             "padding:10px 20px;cursor:pointer;font-size:.95em;font-weight:600;transition:all .2s}" +
@@ -1007,9 +1026,7 @@ public class HtmlWriter {
             ".badge-pos{font-size:.78em;opacity:.7}" +
             ".badge-move{font-size:.75em;opacity:.85}" +
             ".win-icon{font-size:1em;margin-right:2px}" +
-            "@media(max-width:600px){.podium{flex-direction:column;align-items:center}.podium-card{order:unset!important}" +
-            ".game-meta{flex-direction:column;gap:4px;align-items:flex-start}}" +
-            // Evolution tab
+                        // Evolution tab
             ".evo-controls{display:flex;flex-wrap:wrap;align-items:center;gap:16px;margin-bottom:18px;" +
             "background:var(--card);border-radius:var(--radius);padding:14px 18px;box-shadow:var(--shadow)}" +
             ".evo-mode-group,.evo-speed-group{display:flex;align-items:center;gap:6px}" +
@@ -1038,6 +1055,20 @@ public class HtmlWriter {
             "box-shadow:0 4px 16px rgba(0,0,0,.25);max-width:280px}" +
             ".evo-chart-label{font-size:.85em;font-weight:700;color:var(--muted);text-transform:uppercase;" +
             "letter-spacing:.07em;margin-bottom:8px}" +
+            ".table-note{font-size:.85em;color:var(--muted);margin-bottom:10px}" +
+            ".row-meta{display:none}" +
+            // Phones: most visits come from a link in a chat
+            "@media(max-width:600px){" +
+            "main{padding:14px 12px}.header-inner{padding:10px 12px 4px;flex-direction:column;align-items:flex-start;gap:2px}.ts{text-align:left}" +
+            ".tabs{padding:0 4px;gap:0}.tab{flex:1;padding:8px 2px;font-size:.85em}" +
+            ".podium{gap:8px;padding:0;margin-bottom:16px}" +
+            ".podium-card{flex:1;min-width:0;padding:10px 6px}.gold{padding-bottom:22px}.silver{padding-bottom:14px}" +
+            ".medal{font-size:1.6em;margin-bottom:2px}.podium-name{font-size:.9em;margin:3px 0}.podium-score{font-size:1.15em}" +
+            ".search-box{width:100%;font-size:16px}" + // below 16px, iOS zooms in on focus
+            ".col-wide{display:none}.row-meta{display:block;font-size:.8em;color:var(--muted);margin-top:2px}" +
+            ".ranking-table th,.ranking-table td{padding:8px 6px}.ranking-table th{white-space:normal}" +
+            ".game-meta{flex-direction:column;gap:4px;align-items:flex-start}" +
+            ".evo-controls{padding:12px}.evo-playback{flex:0 0 100%;flex-wrap:wrap;min-width:0}.evo-label{width:100%;min-width:0}}" +
             "</style>\n";
     }
 
@@ -1046,8 +1077,8 @@ public class HtmlWriter {
     // -------------------------------------------------------------------------
 
     private String js(List<PlayerStats> players, int maxTier,
-                      List<Game> allGames, Map<Game, List<Result>> resultsByGame,
-                      Map<Long, Map<String, Double>> computedScores) {
+                      List<Game> allGames, Map<Long, Map<String, Double>> computedScores,
+                      List<Player> ranking, LocalDate referenceDate) {
         StringBuilder data = new StringBuilder("const PLAYERS={\n");
         for (PlayerStats ps : players) {
             String key = ps.player.getName().replace("\\", "\\\\").replace("'", "\\'");
@@ -1073,7 +1104,7 @@ public class HtmlWriter {
         }
         data.append("};\nconst MAX_TIER=").append(maxTier).append(";\n");
 
-        return "<script>\n" + data + buildEvoJson(allGames, computedScores) +
+        return "<script>\n" + data + buildEvoJson(allGames, computedScores, ranking, referenceDate) +
             "function showTab(name,btn){" +
             "document.querySelectorAll('.tab-content').forEach(e=>e.style.display='none');" +
             "document.getElementById('tab-'+name).style.display='';" +
@@ -1084,7 +1115,7 @@ public class HtmlWriter {
             "function filterTable(id,q){" +
             "q=q.toLowerCase();" +
             "document.querySelectorAll('#'+id+' tbody tr').forEach(r=>{" +
-            "r.style.display=r.textContent.toLowerCase().includes(q)?'':' none';});}\n" +
+            "r.style.display=(r.dataset.player||'').toLowerCase().includes(q)?'':' none';});}\n" +
 
             "function filterGames(){" +
             "var q=document.getElementById('gamePlayerFilter').value.toLowerCase().trim();" +
@@ -1153,6 +1184,10 @@ public class HtmlWriter {
     private static String esc(String s) {
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 .replace("\"", "&quot;").replace("'", "&#39;");
+    }
+
+    private static String shortDate(LocalDate date) {
+        return date.format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH));
     }
 
     private static String pct(double v) {

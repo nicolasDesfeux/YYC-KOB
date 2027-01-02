@@ -64,7 +64,7 @@ Results older than **1 year relative to the game being computed** are excluded e
 | `SCORE_RANGE_MARGIN` | 10 | Points added/subtracted to top/bottom anchor |
 | `RECENT_WINDOW_SIZE` | 8 | Number of sessions defining the "recent" bucket |
 | `QUARTILE_DIVISOR` | 4 | Divisor for top/bottom 25% (numPlayers / 4) |
-| `MINIMUM_NB_PLAYERS` | 8 | Minimum players for a game to count |
+| `MINIMUM_NB_PLAYERS` | 9 | Minimum players for a game to count |
 | `LIMIT_TO_A_YEAR` | true | Whether to enforce the 1-year cutoff |
 
 ---

@@ -15,7 +15,7 @@ class KobConfigTest {
     void defaultsAreTheHistoricalValues() {
         KobConfig d = KobConfig.defaults();
         assertEquals(50, d.initialScore);
-        assertEquals(8,  d.minimumNbPlayers);
+        assertEquals(9,  d.minimumNbPlayers);
         assertEquals(10, d.scoreRangeMargin);
         assertEquals(8,  d.recentWindowSize);
         assertEquals(4,  d.quartileDivisor);
@@ -76,5 +76,12 @@ class KobConfigTest {
                 () -> new KobConfig(50, 8, 10, 0, 4, true));
         assertThrows(IllegalArgumentException.class,
                 () -> new KobConfig(50, 8, 10, 8, 0, true));
+    }
+
+    @Test
+    @DisplayName("8 players are not enough to score a game, 9 are")
+    void attendanceGate() {
+        assertFalse(KobConfig.defaults().countsForScoring(8));
+        assertTrue(KobConfig.defaults().countsForScoring(9));
     }
 }
