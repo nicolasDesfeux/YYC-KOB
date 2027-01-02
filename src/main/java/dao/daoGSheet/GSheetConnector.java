@@ -110,6 +110,22 @@ public class GSheetConnector {
         }
     }
 
+    /**
+     * Like {@link #readRange} but returns raw cell values rather than their
+     * display text, so a number shown as "63.4" comes back at full precision.
+     */
+    public List<List<Object>> readRangeUnformatted(String range) {
+        try {
+            ValueRange response = getSheetsService().spreadsheets().values()
+                    .get(spreadsheetId, range)
+                    .setValueRenderOption("UNFORMATTED_VALUE").execute();
+            return response.getValues();
+        } catch (IOException e) {
+            log.error("Error reading range {}", range, e);
+            return null;
+        }
+    }
+
     /** Generic write — clears the range then writes all rows. */
     public void writeRange(String range, List<List<Object>> rows) {
         try {

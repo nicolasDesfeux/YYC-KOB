@@ -127,6 +127,9 @@ public class KOB {
 
         if (args.length > 0 && args[0].equals("--clear-cache")) {
             kob.clearScoreCache();
+        } else if (args.length > 0 && args[0].equals("--migrate-sheet8")) {
+            // Deliberately skips the game-input import: a preview must write nothing
+            kob.migrateSheet8ToComputedScores(argList.contains("--apply"));
         } else if (args.length > 1 && args[0].equals("--as-of")) {
             kob.addGameFromInput();
             kob.persistRanking(java.time.LocalDate.parse(args[1]));
@@ -509,35 +512,160 @@ public class KOB {
     }
 
     /**
-     * One-time migration: reads Sheet8, strips leading 50s per player,
-     * merges into the Computed Scores cache (Sheet8 wins on conflict), and saves.
-     * Run once with: java -jar kob.jar --migrate-sheet8
+     * Imports Sheet8 into the Computed Scores cache: strips leading 50s per player,
+     * then merges (Sheet8 wins on conflict). Sheet8 itself is only ever read.
+     *
+     * Without {@code apply} this is a read-only preview that reports what would
+     * change and flags names or games the engine would silently ignore. With it,
+     * the current cache is first backed up to a local CSV, then written and
+     * read back to confirm the write landed.
+     *
+     *   java -jar kob.jar --migrate-sheet8            preview, writes nothing
+     *   java -jar kob.jar --migrate-sheet8 --apply    back up, write, verify
      */
-    public void migrateSheet8ToComputedScores() {
+    public void migrateSheet8ToComputedScores(boolean apply) {
         if (!(scoreCacheDao instanceof dao.daoGSheet.GSheetScoreCacheDao)) {
             log.error("Migration requires GSheet DAO — current DAO type does not support Sheet8 reading");
             return;
         }
         dao.daoGSheet.GSheetScoreCacheDao gsheetCache = (dao.daoGSheet.GSheetScoreCacheDao) scoreCacheDao;
 
-        log.info("Loading Sheet8 scores...");
         Map<Long, Map<String, Double>> sheet8 = gsheetCache.loadFromSheet8();
-
-        log.info("Loading existing Computed Scores...");
+        if (sheet8.isEmpty()) {
+            System.out.println("No scores found in Sheet8 — nothing to migrate.");
+            return;
+        }
         Map<Long, Map<String, Double>> existing = scoreCacheDao.load();
 
         // Merge: existing first, then Sheet8 overwrites (Sheet8 is authoritative)
-        Map<Long, Map<String, Double>> merged = new LinkedHashMap<>(existing);
-        for (Map.Entry<Long, Map<String, Double>> gameEntry : sheet8.entrySet()) {
-            merged.computeIfAbsent(gameEntry.getKey(), k -> new HashMap<>())
-                  .putAll(gameEntry.getValue());
+        Map<Long, Map<String, Double>> merged = new LinkedHashMap<>();
+        existing.forEach((g, s) -> merged.put(g, new HashMap<>(s)));
+        sheet8.forEach((g, s) -> merged.computeIfAbsent(g, k -> new HashMap<>()).putAll(s));
+
+        printMigrationReport(sheet8, existing);
+
+        if (!apply) {
+            System.out.println("\nPreview only — nothing was written. Re-run with --apply to migrate.");
+            return;
         }
 
-        int totalEntries = merged.values().stream().mapToInt(Map::size).sum();
-        log.info("Saving merged cache: {} games, {} total entries", merged.size(), totalEntries);
+        java.nio.file.Path backup = backupScoreCache(existing);
+        if (backup == null) return; // never overwrite without a restorable copy
+        System.out.printf("%nBacked up current Computed Scores (%d entries) to %s%n",
+                countEntries(existing), backup.toAbsolutePath());
+
         scoreCacheDao.save(merged);
-        System.out.printf("Migration complete: %d games, %d player-score entries written to Computed Scores.%n",
-                merged.size(), totalEntries);
+
+        // Read back: the save rounds to 2 decimals, so compare at that precision
+        Map<Long, Map<String, Double>> reloaded = scoreCacheDao.load();
+        int mismatches = 0;
+        for (Map.Entry<Long, Map<String, Double>> g : merged.entrySet()) {
+            Map<String, Double> saved = reloaded.getOrDefault(g.getKey(), Collections.emptyMap());
+            for (Map.Entry<String, Double> p : g.getValue().entrySet()) {
+                Double v = saved.get(p.getKey());
+                if (v == null || Math.abs(v - p.getValue()) > 0.006) mismatches++;
+            }
+        }
+        if (mismatches == 0 && countEntries(reloaded) == countEntries(merged)) {
+            System.out.printf("Migration complete and verified: %d games, %d entries in Computed Scores.%n",
+                    reloaded.size(), countEntries(reloaded));
+        } else {
+            System.out.printf("WARNING: read-back found %d mismatched entries (%d expected, %d read). "
+                    + "Restore from %s if needed.%n",
+                    mismatches, countEntries(merged), countEntries(reloaded), backup.toAbsolutePath());
+        }
+    }
+
+    private void printMigrationReport(Map<Long, Map<String, Double>> sheet8,
+                                      Map<Long, Map<String, Double>> existing) {
+        Set<String> knownPlayers = playerDao.getAllPlayers().stream()
+                .map(Player::getName).collect(Collectors.toSet());
+        Set<Long> knownGames = gameDao.getAllGames().stream()
+                .map(Game::getId).collect(Collectors.toSet());
+
+        List<Long> gameIds = new ArrayList<>(sheet8.keySet());
+        Collections.sort(gameIds);
+        Set<String> sheet8Players = new TreeSet<>();
+        sheet8.values().forEach(s -> sheet8Players.addAll(s.keySet()));
+
+        int added = 0, changed = 0, unchanged = 0;
+        double maxDelta = 0;
+        String maxDeltaAt = "";
+        for (Map.Entry<Long, Map<String, Double>> g : sheet8.entrySet()) {
+            Map<String, Double> before = existing.getOrDefault(g.getKey(), Collections.emptyMap());
+            for (Map.Entry<String, Double> p : g.getValue().entrySet()) {
+                Double old = before.get(p.getKey());
+                if (old == null) { added++; continue; }
+                double delta = Math.abs(old - p.getValue());
+                if (delta < 0.005) { unchanged++; continue; }
+                changed++;
+                if (delta > maxDelta) {
+                    maxDelta = delta;
+                    maxDeltaAt = String.format("G%d %s: %.2f -> %.2f", g.getKey(), p.getKey(), old, p.getValue());
+                }
+            }
+        }
+
+        List<String> unknownPlayers = sheet8Players.stream()
+                .filter(n -> !knownPlayers.contains(n)).collect(Collectors.toList());
+        List<Long> unknownGames = gameIds.stream()
+                .filter(id -> !knownGames.contains(id)).collect(Collectors.toList());
+
+        System.out.println("\nSheet8 migration report");
+        System.out.println("=".repeat(72));
+        System.out.printf("Sheet8:            %d games (G%d .. G%d), %d players, %d entries%n",
+                gameIds.size(), gameIds.get(0), gameIds.get(gameIds.size() - 1),
+                sheet8Players.size(), countEntries(sheet8));
+        System.out.printf("Computed Scores:   %d games, %d entries currently%n",
+                existing.size(), countEntries(existing));
+        System.out.printf("Effect of import:  %d added, %d changed, %d unchanged%n", added, changed, unchanged);
+        if (changed > 0) System.out.printf("Largest change:    %s%n", maxDeltaAt);
+
+        // Cached values are matched by exact name and game ID; anything else is silently ignored
+        if (unknownPlayers.isEmpty()) {
+            System.out.println("Player names:      all match Game Results");
+        } else {
+            System.out.printf("Player names:      %d NOT in Game Results (their scores would be ignored):%n",
+                    unknownPlayers.size());
+            unknownPlayers.forEach(n -> System.out.println("                     - " + n));
+        }
+        if (unknownGames.isEmpty()) {
+            System.out.println("Game IDs:          all present in Game Results");
+        } else {
+            System.out.printf("Game IDs:          %d NOT in Game Results (would be ignored): %s%n",
+                    unknownGames.size(), unknownGames);
+        }
+
+        // Spot check: the latest game's top scores, to eyeball against the sheet
+        long lastGame = gameIds.get(gameIds.size() - 1);
+        System.out.printf("%nTop 5 after G%d as imported:%n", lastGame);
+        sheet8.get(lastGame).entrySet().stream()
+                .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
+                .limit(5)
+                .forEach(e -> System.out.printf("  %-28s %8.4f%n", e.getKey(), e.getValue()));
+    }
+
+    /** Writes the cache as CSV next to the working directory; returns null on failure. */
+    private java.nio.file.Path backupScoreCache(Map<Long, Map<String, Double>> scores) {
+        String stamp = java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+        java.nio.file.Path path = java.nio.file.Paths.get("computed-scores-backup-" + stamp + ".csv");
+        List<String> lines = new ArrayList<>();
+        lines.add("Game ID,Player,Score");
+        scores.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(g ->
+                g.getValue().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(p ->
+                        lines.add(g.getKey() + ",\"" + p.getKey().replace("\"", "\"\"") + "\"," + p.getValue())));
+        try {
+            java.nio.file.Files.write(path, lines);
+            return path;
+        } catch (IOException e) {
+            log.error("Could not write backup {}, aborting migration", path, e);
+            return null;
+        }
+    }
+
+    private static int countEntries(Map<Long, Map<String, Double>> scores) {
+        return scores.values().stream().mapToInt(Map::size).sum();
     }
 
     private void initialize() {

@@ -295,6 +295,8 @@ java -jar target/kob-1.0-SNAPSHOT.jar [command] [--debug-player "Name"]
 | `--as-of YYYY-MM-DD`| Rebuild the standings as they were on a given date                   |
 | `--compare`         | Score the full history from scratch and report accuracy vs `Sheet8`  |
 | `--clear-cache`     | Wipe `Computed Scores` so the next run recomputes from scratch       |
+| `--migrate-sheet8`  | Preview importing `Sheet8` scores into `Computed Scores` (read-only) |
+| `--migrate-sheet8 --apply` | Back up `Computed Scores` to a local CSV, import, verify     |
 | `--debug-player "Name"` | Print that player's bucket-by-bucket breakdown; combines with any command |
 
 `--as-of` never writes to the score cache, so historical queries cannot corrupt
